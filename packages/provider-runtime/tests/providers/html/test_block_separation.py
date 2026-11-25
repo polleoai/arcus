@@ -13,9 +13,10 @@ from pathlib import Path
 import pytest
 
 from arcus.provider_runtime.providers.html import _athena_fetch_page as fp
+from arcus.provider_runtime.providers.html import slide_deck
 
 HTML2MD = Path(fp.__file__).with_name("html2md.mjs")
-pytestmark = pytest.mark.skipif(shutil.which("node") is None, reason="html2md needs node")
+needs_node = pytest.mark.skipif(shutil.which("node") is None, reason="html2md needs node")
 
 
 def _md(body: str) -> str:
@@ -26,6 +27,7 @@ def _md(body: str) -> str:
     return r.stdout.strip()
 
 
+@needs_node
 @pytest.mark.parametrize("body, want", [
     ("<ul><li>a</li></ul><p>after</p>", "- a\n\nafter"),
     ("<ol><li>a</li></ol><p>after</p>", "- a\n\nafter"),
@@ -39,3 +41,11 @@ def _md(body: str) -> str:
 ])
 def test_block_after_list_or_quote_is_its_own_paragraph(body, want):
     assert _md(body) == want
+
+
+def test_slide_text_after_a_list_is_its_own_paragraph():
+    slide = "<section><p>x</p><ul><li>a</li><li>b</li></ul><p>after</p></section>"
+    page = ("<html><head><title>t</title></head><body>"
+            f"<div class=\"reveal\"><div class=\"slides\">{slide * 3}</div></div></body></html>")
+    deck = slide_deck.parse_deck(page, url="https://ok.test/deck")
+    assert deck is not None and "x\n\n- a\n- b\n\nafter" in deck.markdown, deck.markdown
