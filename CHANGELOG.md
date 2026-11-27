@@ -17,7 +17,9 @@ semver (no leading `v`) to match the release-tag convention.
   checked. https keeps SNI and the certificate check on the hostname. This is
   the rule the browser and yt-dlp paths already followed. **Library callers:**
   a guard now also sees IP-literal URLs (`scheme://<ip>:<port>/`) on these
-  paths, as the guard contract already describes.
+  paths, as the guard contract already describes. Under a guard only
+  `http`/`https` URLs are fetched, redirect hops included: an `ftp:`,
+  `file:` or `data:` URL is refused.
 
 ## [0.10.0] — 2026-11-25
 

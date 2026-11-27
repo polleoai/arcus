@@ -198,6 +198,14 @@ def is_refused(url: str, guard: Any = _UNSET) -> bool:
 
 # ── urllib ──────────────────────────────────────────────────────────────────
 
+def _require_http(url: str) -> None:
+    """Under a guard only http(s) is fetched: urllib's other handlers (ftp:,
+    file:, data:) resolve and connect on their own, outside the pinning."""
+    scheme = urlsplit(url).scheme.lower()
+    if scheme not in ("http", "https"):
+        raise UrlRefusedError(url, f"scheme {scheme or '(none)'!r} is not fetched under a URL guard")
+
+
 class _GuardedRedirectHandler(urllib.request.HTTPRedirectHandler):
     """Re-checks every redirect hop BEFORE urllib requests it."""
 
@@ -206,7 +214,9 @@ class _GuardedRedirectHandler(urllib.request.HTTPRedirectHandler):
         self._guard = guard
 
     def redirect_request(self, req, fp, code, msg, headers, newurl):
-        check_url(urljoin(req.full_url, newurl), self._guard)
+        hop = urljoin(req.full_url, newurl)
+        _require_http(hop)
+        check_url(hop, self._guard)
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
@@ -321,6 +331,7 @@ def urlopen(req: urllib.request.Request | str, timeout: float | None = None) -> 
         return urllib.request.urlopen(req, **kwargs)
     if isinstance(req, str):
         req = urllib.request.Request(req)
+    _require_http(req.full_url)
     check_url(req.full_url, guard)
     if override is not None:
         resp = override(req, **kwargs)
