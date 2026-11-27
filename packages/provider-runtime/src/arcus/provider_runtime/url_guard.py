@@ -7,6 +7,10 @@ that hands arcus untrusted URLs installs a guard — a callable
 
 - urllib fetches (downloads, HEAD probes, t.co resolution, static HTML): the
   input URL, every redirect hop before it is requested, and the final URL;
+  and for every connection (each hop) the name is resolved once, *every*
+  resolved address is checked, and the connection goes only to an address
+  it checked (DNS pinned; https keeps SNI and certificate checks on the
+  hostname);
 - the headless browser and yt-dlp: all of their traffic is forced through a
   per-fetch **guard proxy** (127.0.0.1, random port, lives only for that
   fetch). The proxy checks every request / CONNECT target — including every
@@ -52,6 +56,8 @@ from __future__ import annotations
 
 import contextlib
 import contextvars
+import functools
+import http.client
 import os
 import selectors
 import shutil
@@ -204,6 +210,103 @@ class _GuardedRedirectHandler(urllib.request.HTTPRedirectHandler):
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
+def _bounded_getaddrinfo(host: str, port: int, timeout: float) -> list:
+    """getaddrinfo bounded by ``timeout`` (it has no timeout of its own).
+    Raises what getaddrinfo raises, or TimeoutError."""
+    box: list = []
+
+    def run() -> None:
+        try:
+            box.append(socket.getaddrinfo(host, port, type=socket.SOCK_STREAM))
+        except OSError as e:
+            box.append(e)
+
+    t = threading.Thread(target=run, daemon=True)
+    t.start()
+    t.join(timeout)
+    if not box:
+        raise TimeoutError(f"DNS lookup timed out: {host}")
+    if isinstance(box[0], OSError):
+        raise box[0]
+    return box[0]
+
+
+def _checked_addresses(scheme: str, host: str, port: int, guard: UrlGuard,
+                       timeout: float) -> list[tuple[int, Any]]:
+    """Resolve ``host`` once; every address must pass the guard (as an
+    IP-literal URL), else UrlRefusedError: a mixed answer is a rebinding
+    signal. Returns (family, sockaddr) pairs to connect to, in order."""
+    infos = _bounded_getaddrinfo(host, port, timeout)
+    if not infos:
+        raise socket.gaierror(f"{host}: no address")
+    addrs = []
+    for family, _t, _p, _c, sockaddr in infos:
+        check_url(f"{scheme}://{_host_for_url(sockaddr[0])}:{sockaddr[1]}/", guard)
+        addrs.append((family, sockaddr))
+    return addrs
+
+
+_DNS_TIMEOUT = 10.0
+
+
+def _pinned_create_connection(scheme: str, guard: UrlGuard) -> Callable[..., socket.socket]:
+    """A ``socket.create_connection`` for http.client that connects only to
+    checked addresses of the host — never re-resolved."""
+    def create(address: tuple[str, int], timeout: Any = socket._GLOBAL_DEFAULT_TIMEOUT,
+               source_address: Any = None, *args: Any, **kwargs: Any) -> socket.socket:
+        host, port = address
+        numeric = isinstance(timeout, (int, float))
+        dns_timeout = timeout if numeric and timeout else _DNS_TIMEOUT
+        last: OSError | None = None
+        for family, sockaddr in _checked_addresses(scheme, host, port, guard, dns_timeout):
+            s = socket.socket(family, socket.SOCK_STREAM)
+            try:
+                if numeric:
+                    s.settimeout(timeout)
+                if source_address:
+                    s.bind(source_address)
+                s.connect(sockaddr)  # the checked address
+                return s
+            except OSError as e:
+                s.close()
+                last = e
+        raise last if last is not None else OSError(f"could not connect to {host}")
+    return create
+
+
+class _PinnedHTTPConnection(http.client.HTTPConnection):
+    def __init__(self, *args: Any, arcus_guard: UrlGuard, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self._create_connection = _pinned_create_connection("http", arcus_guard)
+
+
+class _PinnedHTTPSConnection(http.client.HTTPSConnection):
+    # TCP to a checked address; HTTPSConnection.connect then wraps it with
+    # server_hostname=self.host, so SNI and the certificate check use the name.
+    def __init__(self, *args: Any, arcus_guard: UrlGuard, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self._create_connection = _pinned_create_connection("https", arcus_guard)
+
+
+class _PinnedHTTPHandler(urllib.request.HTTPHandler):
+    def __init__(self, guard: UrlGuard) -> None:
+        super().__init__()
+        self._guard = guard
+
+    def http_open(self, req):
+        return self.do_open(functools.partial(_PinnedHTTPConnection, arcus_guard=self._guard), req)
+
+
+class _PinnedHTTPSHandler(urllib.request.HTTPSHandler):
+    def __init__(self, guard: UrlGuard) -> None:
+        super().__init__()
+        self._guard = guard
+
+    def https_open(self, req):
+        return self.do_open(functools.partial(_PinnedHTTPSConnection, arcus_guard=self._guard),
+                            req, context=self._context)
+
+
 def urlopen(req: urllib.request.Request | str, timeout: float | None = None) -> Any:
     """``urllib.request.urlopen`` with the guard on every hop.
 
@@ -224,8 +327,11 @@ def urlopen(req: urllib.request.Request | str, timeout: float | None = None) -> 
     else:
         # ProxyHandler({}): no environment or system proxy may route a
         # guarded fetch (HTTP(S)_PROXY, NO_PROXY, macOS proxy exceptions).
+        # The pinned handlers resolve each connection's host once, check every
+        # address and connect only to a checked one — on every hop (#27).
         resp = urllib.request.build_opener(
-            urllib.request.ProxyHandler({}), _GuardedRedirectHandler(guard)).open(req, **kwargs)
+            urllib.request.ProxyHandler({}), _GuardedRedirectHandler(guard),
+            _PinnedHTTPHandler(guard), _PinnedHTTPSHandler(guard)).open(req, **kwargs)
     try:
         check_url(resp.geturl(), guard)
     except UrlRefusedError:
@@ -538,19 +644,11 @@ class GuardProxy:
         return addrs
 
     def _getaddrinfo(self, host: str, port: int) -> list:
-        """getaddrinfo bounded by connect_timeout (it has no timeout of its own)."""
-        box: list = []
-
-        def run() -> None:
-            try:
-                box.append(socket.getaddrinfo(host, port, type=socket.SOCK_STREAM))
-            except OSError:
-                box.append([])
-
-        t = threading.Thread(target=run, daemon=True)
-        t.start()
-        t.join(self.connect_timeout)
-        return box[0] if box else []
+        """getaddrinfo bounded by connect_timeout; [] on failure or timeout."""
+        try:
+            return _bounded_getaddrinfo(host, port, self.connect_timeout)
+        except OSError:  # includes TimeoutError
+            return []
 
     def _connect(self, addrs) -> socket.socket | None:
         for family, sockaddr in addrs:
