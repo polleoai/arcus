@@ -1140,3 +1140,24 @@ def test_urlopen_unresolvable_name_is_a_network_error(monkeypatch):
     with ug.using_url_guard(lambda u: None):
         with pytest.raises(urllib.error.URLError):
             ug.urlopen("http://nx.test:9/x", timeout=5)
+
+
+def test_urlopen_guarded_refuses_non_http_schemes(internal):
+    """Under a guard only http(s) is fetched: other urllib handlers (ftp:,
+    file:, data:) resolve and connect on their own, unpinned (#27)."""
+    with ug.using_url_guard(lambda u: None):
+        for url in (f"ftp://127.0.0.1:{internal.port}/f", "file:///etc/hosts", "data:,x"):
+            with pytest.raises(UrlRefusedError):
+                ug.urlopen(url, timeout=5)
+    assert internal.accepts == 0
+
+
+def test_urlopen_pins_redirect_to_ftp_refused(internal):
+    pub = _public({"/r": _redirect(f"ftp://127.0.0.1:{internal.port}/f")})
+    try:
+        with ug.using_url_guard(lambda u: None):
+            with pytest.raises(UrlRefusedError):
+                ug.urlopen(f"{pub.base}/r", timeout=5)
+    finally:
+        pub.close()
+    assert internal.accepts == 0
