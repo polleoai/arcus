@@ -6,6 +6,21 @@ semver (no leading `v`) to match the release-tag convention.
 
 ## [Unreleased]
 
+### Security
+- **With a URL guard installed, plain HTTP fetches now pin the address the
+  guard checked.** Downloads, HEAD probes, link resolution and static HTML
+  fetches checked the URL of every redirect hop, but the connection then
+  looked the name up again. A name pointing at an internal address, or a DNS
+  answer that changed between the check and the connection (rebinding), got
+  through. Each connection, on every hop, now resolves the name once, refuses
+  it if any resolved address is refused, and connects only to an address it
+  checked. https keeps SNI and the certificate check on the hostname. This is
+  the rule the browser and yt-dlp paths already followed. **Library callers:**
+  a guard now also sees IP-literal URLs (`scheme://<ip>:<port>/`) on these
+  paths, as the guard contract already describes. Under a guard only
+  `http`/`https` URLs are fetched, redirect hops included: an `ftp:`,
+  `file:` or `data:` URL is refused.
+
 ### Fixed
 - **Inline code in a captured `.md` file no longer shows a stray backslash.**
   A `::`, `[[`, `]]` or non-`http` `](` inside an inline code span now gets

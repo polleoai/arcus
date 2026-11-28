@@ -996,3 +996,168 @@ def test_proxy_request_body_is_streamed_and_deadlined():
         assert b"y" in up.received  # forwarded as it arrived, not held back
     finally:
         up.close()
+
+
+# ── urllib: resolve once, check every address, connect to it (#27) ─────────
+# Same rule as GuardProxy: the guard sees each address a name resolves to (as
+# an IP-literal URL) and the connection goes only to an address it checked, on
+# every hop. The guard here refuses the internal server only as an IP literal,
+# so a name pointing at it gets past any hostname check.
+
+
+def _resolve_to(monkeypatch, table):
+    """socket.getaddrinfo for *.test names from `table`: host -> list of
+    sockaddrs, or a callable returning one (called once per lookup)."""
+    real = socket.getaddrinfo
+    lookups: list[str] = []
+
+    def fake(host, *a, **k):
+        if host in table:
+            lookups.append(host)
+            entry = table[host]
+            addrs = entry() if callable(entry) else entry
+            return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", sa) for sa in addrs]
+        return real(host, *a, **k)
+
+    monkeypatch.setattr(socket, "getaddrinfo", fake)
+    return lookups
+
+
+def _ip_policy(internal):
+    def policy(url):
+        if f"//127.0.0.1:{internal.port}/" in url:
+            raise PermissionError("internal address")
+    return policy
+
+
+def test_urlopen_pins_refuses_name_with_internal_address(internal, monkeypatch):
+    _resolve_to(monkeypatch, {"rebind.test": [("127.0.0.1", internal.port)]})
+    with ug.using_url_guard(_ip_policy(internal)):
+        with pytest.raises(UrlRefusedError):
+            ug.urlopen(f"http://rebind.test:{internal.port}/x", timeout=5)
+    assert internal.accepts == 0, internal.hits
+
+
+def test_urlopen_pins_redirect_hop_to_name_with_internal_address(internal, monkeypatch):
+    _resolve_to(monkeypatch, {"rebind.test": [("127.0.0.1", internal.port)]})
+    pub = _public({"/r": _redirect(f"http://rebind.test:{internal.port}/t")})
+    try:
+        with ug.using_url_guard(_ip_policy(internal)):
+            with pytest.raises(UrlRefusedError):
+                ug.urlopen(f"{pub.base}/r", timeout=5)
+        assert pub.hits == ["/r"]
+    finally:
+        pub.close()
+    assert internal.accepts == 0, internal.hits
+
+
+def test_urlopen_pins_refuses_mixed_answer(internal, monkeypatch):
+    pub = _public({})
+    try:
+        _resolve_to(monkeypatch, {"mixed.test": [("127.0.0.1", pub.port), ("127.0.0.1", internal.port)]})
+        with ug.using_url_guard(_ip_policy(internal)):
+            with pytest.raises(UrlRefusedError):
+                ug.urlopen(f"http://mixed.test:{pub.port}/x", timeout=5)
+        assert pub.accepts == 0 and internal.accepts == 0
+    finally:
+        pub.close()
+
+
+def test_urlopen_pins_rebinding_answer_is_never_used(internal, monkeypatch):
+    """DNS rebinding: a guard that resolves names itself sees a public answer;
+    a later lookup returns the internal one. The connection must go only to
+    an address that was checked."""
+    pub = _public({})
+    try:
+        answers = iter([[("127.0.0.1", pub.port)]])
+        lookups = _resolve_to(monkeypatch, {
+            "flip.test": lambda: next(answers, [("127.0.0.1", internal.port)])})
+        ip_policy = _ip_policy(internal)
+
+        def resolving_guard(url):
+            ip_policy(url)
+            from urllib.parse import urlsplit
+            sp = urlsplit(url)
+            if sp.hostname == "flip.test":
+                for *_x, sa in socket.getaddrinfo(sp.hostname, sp.port):
+                    ip_policy(f"http://{sa[0]}:{sa[1]}/")
+
+        with ug.using_url_guard(resolving_guard):
+            try:
+                with ug.urlopen(f"http://flip.test:{pub.port}/x", timeout=5) as r:
+                    r.read()
+            except UrlRefusedError:
+                pass
+        assert internal.accepts == 0, (lookups, internal.hits)
+    finally:
+        pub.close()
+
+
+def test_urlopen_pins_connects_once_to_checked_address(internal, monkeypatch):
+    seen: list[str] = []
+    answers = iter([[("127.0.0.1", internal.port)]])  # a second lookup gets nothing
+    _resolve_to(monkeypatch, {"pinned.test": lambda: next(answers, [])})
+    with ug.using_url_guard(seen.append):
+        with ug.urlopen(f"http://pinned.test:{internal.port}/ok", timeout=5) as r:
+            assert r.status == 200
+    assert internal.hits == ["/ok"]
+    assert f"http://127.0.0.1:{internal.port}/" in seen, seen  # the address was checked
+
+
+def test_urlopen_pins_https_keeps_hostname_for_tls(internal, monkeypatch):
+    """https: TCP to the checked address, TLS SNI and certificate check on the
+    hostname (not the IP)."""
+    import ssl
+    import urllib.error
+    _resolve_to(monkeypatch, {"tls.test": [("127.0.0.1", internal.port)]})
+    seen: list[str] = []
+    wrapped: list[tuple] = []
+
+    def fake_wrap(self, sock, *a, server_hostname=None, **k):
+        wrapped.append((server_hostname, sock.getpeername()[:2], self.check_hostname,
+                        self.verify_mode))
+        raise ssl.SSLError("stop here")
+
+    monkeypatch.setattr(ssl.SSLContext, "wrap_socket", fake_wrap)
+    with ug.using_url_guard(seen.append):
+        with pytest.raises(urllib.error.URLError):
+            ug.urlopen(f"https://tls.test:{internal.port}/", timeout=5)
+    assert wrapped == [("tls.test", ("127.0.0.1", internal.port), True, ssl.CERT_REQUIRED)]
+    assert f"https://127.0.0.1:{internal.port}/" in seen, seen
+
+
+def test_download_pins(internal, monkeypatch, tmp_path):
+    _resolve_to(monkeypatch, {"rebind.test": [("127.0.0.1", internal.port)]})
+    with ug.using_url_guard(_ip_policy(internal)):
+        with pytest.raises(UrlRefusedError):
+            ug.download(f"http://rebind.test:{internal.port}/f.pdf", str(tmp_path / "f.pdf"))
+    assert internal.accepts == 0
+
+
+def test_urlopen_unresolvable_name_is_a_network_error(monkeypatch):
+    import urllib.error
+    _resolve_to(monkeypatch, {"nx.test": []})
+    with ug.using_url_guard(lambda u: None):
+        with pytest.raises(urllib.error.URLError):
+            ug.urlopen("http://nx.test:9/x", timeout=5)
+
+
+def test_urlopen_guarded_refuses_non_http_schemes(internal):
+    """Under a guard only http(s) is fetched: other urllib handlers (ftp:,
+    file:, data:) resolve and connect on their own, unpinned (#27)."""
+    with ug.using_url_guard(lambda u: None):
+        for url in (f"ftp://127.0.0.1:{internal.port}/f", "file:///etc/hosts", "data:,x"):
+            with pytest.raises(UrlRefusedError):
+                ug.urlopen(url, timeout=5)
+    assert internal.accepts == 0
+
+
+def test_urlopen_pins_redirect_to_ftp_refused(internal):
+    pub = _public({"/r": _redirect(f"ftp://127.0.0.1:{internal.port}/f")})
+    try:
+        with ug.using_url_guard(lambda u: None):
+            with pytest.raises(UrlRefusedError):
+                ug.urlopen(f"{pub.base}/r", timeout=5)
+    finally:
+        pub.close()
+    assert internal.accepts == 0
