@@ -149,3 +149,42 @@ def test_python_html_routes_have_no_field_separator():
 def test_metadata_title_shows_the_field_text_plainly():
     from arcus.provider_runtime.providers.html import html as html_provider
     assert html_provider._derive_title("# a [inl:\\: 2\\] b\n", "slug") == "a [inl:: 2] b"
+
+
+# ── .md passthrough: inline code spans (#26) ────────────────────────────────
+# A code span shows its text raw: a backslash escape in it is a stray "\\".
+# Inside a span "::" (and "[[", "]]", a non-http "](") gets a zero-width space,
+# as html2md's inlineCode does; spans are found as CommonMark finds them.
+ZW = chr(0x200B)
+
+
+@pytest.mark.parametrize("src, want", [
+    (BT + "code:: x" + BT, BT + "code:" + ZW + ": x" + BT),
+    ("x:: " + BT + "y:: z" + BT + " w:: v", "x:\\: " + BT + "y:" + ZW + ": z" + BT + " w:\\: v"),
+    (BT * 2 + "a" + BT + "b:: c" + BT * 2, BT * 2 + "a" + BT + "b:" + ZW + ": c" + BT * 2),
+    (BT + "a\nb:: c" + BT, BT + "a\nb:" + ZW + ": c" + BT),
+    (BT + "a\\" + BT + " b:: c", BT + "a\\" + BT + " b:\\: c"),
+    (BT + "[[note]] (k:: v)" + BT, BT + "[" + ZW + "[note]" + ZW + "] (k:" + ZW + ": v)" + BT),
+    (BT + "[x](file:y)" + BT, BT + "[x]" + ZW + "(file:y)" + BT),
+])
+def test_sanitize_markdown_code_spans_get_zero_width_space(src, want):
+    assert mt.sanitize_markdown(src) == want
+
+
+@pytest.mark.parametrize("src, want", [
+    (BT + "a:: b", BT + "a:\\: b"),                           # no closing run
+    (BT * 2 + "a:: b" + BT, BT * 2 + "a:\\: b" + BT),         # runs of unequal length
+    ("\\" + BT + "a:: b" + BT, "\\" + BT + "a:\\: b" + BT),   # escaped opener
+    (BT + "a\n\nb:: c" + BT, BT + "a\n\nb:\\: c" + BT),   # a blank line ends the paragraph
+])
+def test_sanitize_markdown_text_outside_code_spans_keeps_escapes(src, want):
+    assert mt.sanitize_markdown(src) == want
+
+
+def test_sanitize_markdown_code_span_scan_is_linear():
+    import time
+    src = "".join(BT * k + "a:: " for k in range(1, 400)) * 4
+    t = time.process_time()
+    out = mt.sanitize_markdown(src)
+    assert time.process_time() - t < 2.0
+    assert "::" not in out

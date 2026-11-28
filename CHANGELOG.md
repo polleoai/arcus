@@ -6,6 +6,17 @@ semver (no leading `v`) to match the release-tag convention.
 
 ## [Unreleased]
 
+### Fixed
+- **Inline code in a captured `.md` file no longer shows a stray backslash.**
+  A `::`, `[[`, `]]` or non-`http` `](` inside an inline code span now gets
+  a zero-width space instead of a backslash escape, which a code span would
+  show as text. Code spans are found the way CommonMark finds them (backtick
+  runs of equal length).
+- **Text after a list or quote on a web page or slide no longer joins it.**
+  A paragraph right after a list became part of its last item, and one right
+  after a quote became part of the quote; lists and quotes are now separated
+  by a blank line.
+
 ## [0.10.0] — 2026-11-25
 
 Captured text can no longer become live content in a note: no tags, links or

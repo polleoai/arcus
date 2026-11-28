@@ -103,7 +103,11 @@ class _DeckParser(HTMLParser):
             return
         if self._skip or self._section_depth == 0:
             return
-        if tag in _LINEBREAK_END:
+        if tag in ("ul", "ol"):
+            # A blank line (#26): text right after the list would otherwise
+            # be a lazy continuation of its last item.
+            self._buf.append("\n\n")
+        elif tag in _LINEBREAK_END:
             self._buf.append("\n")
 
     def handle_data(self, data):

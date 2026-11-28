@@ -309,13 +309,17 @@ function htmlToMarkdown(html, baseUrl) {
   text = text.replace(/<(strong|b)(?![\w-])[^>]*>([\s\S]*?)<\/\1\s*>/gi, emphasis('**'));
   text = text.replace(/<(em|i)(?![\w-])[^>]*>([\s\S]*?)<\/\1\s*>/gi, emphasis('*'));
 
-  // Convert blockquotes
+  // Convert blockquotes. A blank line before and after (#26): text right
+  // after a quote line would otherwise be a lazy continuation and join it.
   text = text.replace(/<blockquote(?![\w-])[^>]*>([\s\S]*?)<\/blockquote\s*>/gi, (_, c) => {
-    return stripTags(c).trim().split('\n').map(l => `> ${l.trim()}`).join('\n') + '\n';
+    return '\n\n' + stripTags(c).trim().split('\n').map(l => `> ${l.trim()}`).join('\n') + '\n\n';
   });
 
   // Convert list items
   text = text.replace(/<li(?![\w-])[^>]*>([\s\S]*?)<\/li\s*>/gi, (_, c) => `- ${stripTags(c).trim()}\n`);
+  // A list is its own block (#26): a blank line before and after, so the text
+  // after it doesn't join its last item.
+  text = text.replace(/<\/?(ul|ol)(?![\w-])[^>]*>/gi, '\n\n');
 
   // Convert paragraphs and divs to double newlines
   text = text.replace(/<\/p\s*>/gi, '\n\n');

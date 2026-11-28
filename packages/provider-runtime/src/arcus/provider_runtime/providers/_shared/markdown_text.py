@@ -135,12 +135,69 @@ _REF_DEF = re.compile(_UNESC + r"\](?=:\s*+(?!https?://))", re.I)
 # \s (Unicode) covers line endings, NBSP and the other spaces Dataview trims.
 # Also U+FEFF: JavaScript's trim() (Dataview) strips it, Python's \s doesn't.
 _INLINE_QUERY = re.compile(_UNESC + r"(`+)(?=[\s" + chr(0xFEFF) + r"]*+\$?=)")
+# A backtick run (with the backslashes before it) or a blank line, which ends
+# a paragraph and so any code span (#26).
+_SPAN_TOKEN = re.compile(r"(\\*)(`+)|\n[ \t]*\n")
+# In a code span, where escapes are not read: "[[", "]]", "][", "[]", a
+# non-http "](" / "]:", and "::" each get a zero-width space between the two.
+_CODE_PAIR = re.compile(r"[\[\]](?=[\[\]])|\](?=[(:]\s*+(?!https?://))|:(?=:)", re.I)
 
 
-def _sanitize_prose(text: str) -> str:
-    # No raw HTML, autolinks or Templater: "\<" is a literal "<", so both
-    # become "&lt;" (Templater ignores markdown escapes).
-    text = _ESCAPED_LT.sub(r"\1&lt;", text).replace("<", "&lt;")
+def _code_spans(text: str) -> list[tuple[int, int]]:
+    """Inline code spans in prose, as CommonMark finds them (#26).
+
+    A backtick run opens a span that the next run of the same length in the
+    same paragraph closes; with no such run it is literal text. A run after
+    an odd number of backslashes has its first backtick escaped. Inside a span
+    backslashes are literal, so any run of the right length closes it.
+    Linear: each run is queued once per length and popped once.
+    """
+    from collections import defaultdict, deque
+
+    spans: list[tuple[int, int]] = []
+    runs: list[tuple[int, int, bool]] = []
+
+    def close_paragraph() -> None:
+        by_len: dict[int, deque[int]] = defaultdict(deque)
+        for idx, (_, k, _esc) in enumerate(runs):
+            by_len[k].append(idx)
+        cursor = 0
+        for idx, (s, k, esc) in enumerate(runs):
+            start, size = (s + 1, k - 1) if esc else (s, k)
+            if size == 0 or start < cursor:
+                continue
+            q = by_len[size]
+            while q and q[0] <= idx:
+                q.popleft()
+            if q:
+                end = runs[q.popleft()][0] + size
+                spans.append((start, end))
+                cursor = end
+        runs.clear()
+
+    for m in _SPAN_TOKEN.finditer(text):
+        if m.group(2) is None:
+            close_paragraph()
+        else:
+            runs.append((m.start(2), len(m.group(2)), len(m.group(1)) % 2 == 1))
+    close_paragraph()
+    return spans
+
+
+def _sanitize_inline(text: str) -> str:
+    # Wikilinks/embeds, non-http links and Dataview fields (see _sanitize_prose):
+    # a backslash escape outside code spans, a zero-width space inside them,
+    # where an escape would show as a stray "\" (#26).
+    out, pos = [], 0
+    for start, end in _code_spans(text):
+        out.append(_sanitize_text(text[pos:start]))
+        out.append(_CODE_PAIR.sub(lambda m: m.group(0) + ZERO_WIDTH_SPACE, text[start:end]))
+        pos = end
+    out.append(_sanitize_text(text[pos:]))
+    return "".join(out)
+
+
+def _sanitize_text(text: str) -> str:
     # No [[ or ]] left anywhere in the raw text: no wikilink or embed.
     text = _PAIR.sub(r"\1\\", text)
     # Links, images and reference definitions only to http(s): any other
@@ -148,15 +205,23 @@ def _sanitize_prose(text: str) -> str:
     # escaped, so it is no link at all.
     text = _LINK_TARGET.sub(r"\1\\]", text)
     text = _REF_DEF.sub(r"\1\\]", text)
-    # Inline code starting with "=" / "$=" is a Dataview query.
-    text = _INLINE_QUERY.sub(lambda m: m.group(1) + m.group(2) + ZERO_WIDTH_SPACE, text)
     # No Dataview inline field (#25): Dataview reads "::" in every paragraph,
     # heading and list line, inline code included; only fenced code blocks
     # are skipped. ":\\:" renders as "::" (in a link target, as ":").
-    text = _FIELD_SEP.sub(r":\\", text)
+    return _FIELD_SEP.sub(r":\\", text)
+
+
+def _sanitize_prose(text: str) -> str:
+    # No raw HTML, autolinks or Templater: "\<" is a literal "<", so both
+    # become "&lt;" (Templater ignores markdown escapes).
+    text = _ESCAPED_LT.sub(r"\1&lt;", text).replace("<", "&lt;")
+    # Inline code starting with "=" / "$=" is a Dataview query.
+    text = _INLINE_QUERY.sub(lambda m: m.group(1) + m.group(2) + ZERO_WIDTH_SPACE, text)
     # A fence that doesn't open at column 0 (inside a quote or list item, or
-    # indented) is not kept as code: it becomes text.
-    return _FENCE_LINE.sub(r"\1\\\2", text)
+    # indented) is not kept as code: it becomes text. (Before code spans are
+    # found: its escaped run opens none.)
+    text = _FENCE_LINE.sub(r"\1\\\2", text)
+    return _sanitize_inline(text)
 
 
 def _frontmatter_to_block(md: str) -> str:
@@ -177,9 +242,13 @@ def sanitize_markdown(md: str) -> str:
     A fenced block is kept verbatim only when it opens and closes at column 0,
     where no container can end it early; its info string is kept only for a
     plain language, and "<%" in it becomes "&lt;%" (Templater reads raw text).
-    Everything else is prose (_sanitize_prose). Inline and indented code are
-    prose too, so a "<" in them shows as "&lt;": the accepted cost of not
-    guessing code spans the way a renderer might not.
+    Everything else is prose (_sanitize_prose). Indented code is prose too,
+    and so is inline code for "<": a "<" in it shows as "&lt;", the accepted
+    cost of not guessing code spans the way a renderer might not. In inline
+    code spans (found as CommonMark finds them) "::", "[[" / "]]" and a
+    non-http "](" get a zero-width space rather than a backslash, which a span
+    would show (#26); either one breaks the markup, so a span guessed wrong is
+    still safe.
     """
     lines = _frontmatter_to_block(md.replace("\r\n", "\n")).split("\n")
     out: list[str] = []
