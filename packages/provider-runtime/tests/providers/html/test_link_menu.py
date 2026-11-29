@@ -10,6 +10,7 @@ and the plain-text fallback in _athena_fetch_page) are covered.
 
 from __future__ import annotations
 
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -247,8 +248,8 @@ def _fallback_text(html: str) -> str:
 def test_fallback_picker_drops_an_unmarked_mega_menu():
     text = _fallback_text(jpm_like_page())
     _assert_article_whole(text)
-    # Panel content only: the tab strip is a real <nav>, which this picker
-    # judges by length but does not remove from the body text.
+    # The tab strip (a real <nav>) goes with the menu block around it.
+    assert "Who We Serve" not in text
     assert "MENU-BLURB" not in text
     assert "Key Links" not in text
     assert "Global Corporate Banking" not in text
@@ -264,3 +265,70 @@ def test_fallback_picker_keeps_a_link_list_after_the_title():
     )
     text = _fallback_text(page)
     assert "RESOURCE 14" in text
+
+
+# ── #21: the fallback removes page chrome, as html2md does ──────────────────
+# Chrome (nav/header/footer/aside, the ARIA navigation/banner/contentinfo
+# roles, dialogs) is taken out of the DOM before the text is read, whether the
+# picker returns a content element or the whole body.
+
+CHROME = [
+    "<nav><a href='/a'>CHROME-NAV</a></nav>",
+    "<header><p>CHROME-HEADER</p></header>",
+    "<footer><p>CHROME-FOOTER</p></footer>",
+    "<aside><p>CHROME-ASIDE</p></aside>",
+    "<div role='navigation'><div>CHROME-ROLE-NAV <div>deep</div></div></div>",
+    "<div role='banner'><p>CHROME-BANNER</p></div>",
+    "<div role=contentinfo><p>CHROME-CONTENTINFO</p></div>",
+    "<div class='consent' role='dialog' aria-modal='true'><p>CHROME-DIALOG</p></div>",
+]
+KEPT = (
+    "<header-hero><p>KEPT-HEADER-HERO</p></header-hero>"
+    "<nav-card><p>KEPT-NAV-CARD</p></nav-card>"
+    "<div data-role='dialog'><p>KEPT-DATA-ROLE</p></div>"
+)
+
+
+@needs_chromium
+def test_fallback_picker_drops_chrome_when_it_falls_back_to_the_body():
+    text = _fallback_text("<html><body><nav><a href='/a'>NAV-TEXT</a></nav><div><h1>T</h1><p>"
+                          + "Body. " * 200 + "</p></div></body></html>")
+    assert "Body." in text
+    assert "NAV-TEXT" not in text
+
+
+@needs_chromium
+def test_fallback_picker_drops_every_kind_of_chrome_from_the_body():
+    page = ("<html><body>" + "".join(CHROME[:4]) + "<div><h1>T</h1><p>" + "Body text. " * 150
+            + "</p></div>" + "".join(CHROME[4:]) + "</body></html>")
+    text = _fallback_text(page)
+    assert "Body text." in text
+    assert "CHROME-" not in text, text
+
+
+@needs_chromium
+def test_fallback_picker_drops_chrome_inside_the_content_element():
+    page = ("<html><body><article><h1>A</h1>" + "".join(CHROME) + "<p>" + "Article text. " * 80
+            + "</p></article></body></html>")
+    text = _fallback_text(page)
+    assert "Article text." in text
+    assert "CHROME-" not in text, text
+
+
+@needs_chromium
+def test_fallback_picker_keeps_lookalike_elements():
+    # Guard: hyphenated custom elements and data-role are not chrome.
+    page = f"<html><body><article><h1>A</h1>{KEPT}<p>{'Article text. ' * 40}</p></article></body></html>"
+    text = _fallback_text(page)
+    for kept in ("KEPT-HEADER-HERO", "KEPT-NAV-CARD", "KEPT-DATA-ROLE", "Article text."):
+        assert kept in text, kept
+
+
+@needs_node
+@needs_chromium
+def test_both_pickers_leave_out_the_same_chrome():
+    page = ("<html><body>" + "".join(CHROME[::2]) + f"<main><h1>M</h1>{KEPT}" + "".join(CHROME[1::2])
+            + "<p>" + "Main text. " * 120 + "</p></main></body></html>")
+    md, text = _html2md(page), _fallback_text(page)
+    for marker in [m for c in CHROME for m in re.findall(r"CHROME-[A-Z-]+", c)] + ["KEPT-NAV-CARD", "Main text."]:
+        assert (marker in md) == (marker in text), marker

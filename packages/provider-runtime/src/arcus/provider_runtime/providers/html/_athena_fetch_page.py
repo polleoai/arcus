@@ -1352,8 +1352,27 @@ _CONTENT_SELECTORS = ["article", ".feed-shared-update-v2__description", ".articl
                       "main", "[role='main']", ".article-body"]
 
 
+# Page chrome, removed from the DOM before the text is read (#21), mirroring
+# stripChrome in html2md.mjs: these elements and any element whose ARIA role is
+# navigation, banner, contentinfo or dialog, with their whole subtree, inside
+# the content element as well as around it. Runs after _DROP_LINK_MENUS_JS, so a
+# title heading inside chrome still marks where the content starts.
+_DROP_CHROME_JS = """() => {
+  const TAGS = new Set(['script', 'style', 'nav', 'header', 'footer', 'aside',
+                        'noscript', 'svg', 'iframe']);
+  const ROLE = /^(?:navigation|banner|contentinfo|dialog)\\b/i;
+  const drop = [];
+  for (const el of document.body.querySelectorAll('*')) {
+    if (TAGS.has(el.localName) || ROLE.test(el.getAttribute('role') || '')) drop.push(el);
+  }
+  for (const el of drop) el.remove();
+  return drop.length;
+}"""
+
+
 # Visible text length of the page's chrome (outermost matches only), so the
-# thin-root ratio is judged against content text, as html2md.mjs does.
+# thin-root ratio is judged against content text, as html2md.mjs does. Once
+# _DROP_CHROME_JS has run there is none left; this covers a page where it failed.
 _CHROME_TEXT_JS = """() => {
   const sel = 'nav, header, footer, aside, [role=navigation], [role=banner],'
             + ' [role=contentinfo], [role=dialog]';
@@ -1417,6 +1436,10 @@ def _pick_main_text(page):
         page.evaluate(_DROP_LINK_MENUS_JS, [_MENU_MIN_LINKS, _MENU_MAX_CHARS_PER_LINK])
     except Exception:
         pass  # read the page as it is
+    try:
+        page.evaluate(_DROP_CHROME_JS)
+    except Exception:
+        pass  # chrome stays in the text; it is still left out of the thinness check
     body = page.inner_text("body") or ""
     body_len = len(body.strip())
     try:

@@ -22,6 +22,12 @@ semver (no leading `v`) to match the release-tag convention.
   `file:` or `data:` URL is refused.
 
 ### Fixed
+- **A web page read as plain text no longer keeps its menus, header and
+  footer.** When a page's structured conversion came back empty, the
+  plain-text fallback left out navigation, header, footer, sidebar and dialog
+  text only when it picked an article; when it fell back to the whole page,
+  that text stayed in. It is now removed either way, as the structured
+  conversion removes it.
 - **Inline code in a captured `.md` file no longer shows a stray backslash.**
   A `::`, `[[`, `]]` or non-`http` `](` inside an inline code span now gets
   a zero-width space instead of a backslash escape, which a code span would
