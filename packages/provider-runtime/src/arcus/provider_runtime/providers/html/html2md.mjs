@@ -77,6 +77,7 @@ const THIN_ROOT_MIN_BODY = 1000;
 // whose ARIA role marks it as navigation, banner, footer (contentinfo) or a
 // dialog (consent panels, "you're leaving" interstitials). Nesting is counted,
 // so a <nav> holding another <nav> is removed whole, not up to the inner close.
+// Mirrored by _DROP_CHROME_JS in _athena_fetch_page.py.
 const CHROME_TAGS = ['script', 'style', 'nav', 'header', 'footer', 'aside', 'noscript', 'svg', 'iframe'];
 const RAW_TEXT_TAGS = new Set(['script', 'style', 'noscript']);
 const CHROME_OPEN_RE = new RegExp(
