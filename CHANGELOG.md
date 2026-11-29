@@ -6,6 +6,16 @@ semver (no leading `v`) to match the release-tag convention.
 
 ## [Unreleased]
 
+## [0.11.0] — 2026-11-29
+
+With a URL guard installed, plain HTTP fetches now connect only to an address
+the guard checked, on every redirect hop, and fetch only `http`/`https`
+URLs. Inline code in captured `.md` files shows as written, text after a list
+or quote on a web page stays its own paragraph, and the plain-text fallback for
+web pages leaves out menus, headers and footers. **Library callers:** a guard
+now also sees IP-literal URLs on these paths, and under a guard a non-http(s)
+URL is refused; a behavior change, hence the minor version.
+
 ### Security
 - **With a URL guard installed, plain HTTP fetches now pin the address the
   guard checked.** Downloads, HEAD probes, link resolution and static HTML
@@ -22,27 +32,27 @@ semver (no leading `v`) to match the release-tag convention.
   `file:` or `data:` URL is refused.
 
 ### Fixed
-- **A web page read as plain text no longer keeps its menus, header and
-  footer.** When a page's structured conversion came back empty, the
-  plain-text fallback left out navigation, header, footer, sidebar and dialog
-  text only when it picked an article; when it fell back to the whole page,
-  that text stayed in. It is now removed either way, as the structured
-  conversion removes it.
 - **Inline code in a captured `.md` file no longer shows a stray backslash.**
   A `::`, `[[`, `]]` or non-`http` `](` inside an inline code span now gets
   a zero-width space instead of a backslash escape, which a code span would
   show as text. Code spans are found the way CommonMark finds them (backtick
   runs of equal length).
-- **Text after a list or quote on a web page or slide no longer joins it.**
-  A paragraph right after a list became part of its last item, and one right
-  after a quote became part of the quote; lists and quotes are now separated
-  by a blank line.
 - **Inline code at the start of a line in a captured `.md` file stays code.**
   A line starting with a run of three or more backticks that is an inline
   code span, not a fence (a backtick follows later on the line), had its
   first backtick escaped and showed as text. It now keeps its code span; a
   zero-width space in front makes sure no viewer can read the line as a
   fence.
+- **Text after a list or quote on a web page or slide no longer joins it.**
+  A paragraph right after a list became part of its last item, and one right
+  after a quote became part of the quote; lists and quotes are now separated
+  by a blank line.
+- **A web page read as plain text no longer keeps its menus, header and
+  footer.** When a page's structured conversion came back empty, the
+  plain-text fallback left out navigation, header, footer, sidebar and dialog
+  text only when it picked an article; when it fell back to the whole page,
+  that text stayed in. It is now removed either way, as the structured
+  conversion removes it.
 
 ## [0.10.0] — 2026-11-25
 
