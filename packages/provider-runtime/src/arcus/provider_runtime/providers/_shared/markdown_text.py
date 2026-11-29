@@ -135,6 +135,11 @@ _REF_DEF = re.compile(_UNESC + r"\](?=:\s*+(?!https?://))", re.I)
 # \s (Unicode) covers line endings, NBSP and the other spaces Dataview trims.
 # Also U+FEFF: JavaScript's trim() (Dataview) strips it, Python's \s doesn't.
 _INLINE_QUERY = re.compile(_UNESC + r"(`+)(?=[\s" + chr(0xFEFF) + r"]*+\$?=)")
+# A line-leading backtick run with a backtick later on the line (#28): no
+# fence by CommonMark (a backtick fence's info string can't hold a backtick),
+# but an inline code span. Lines that could open a fence are _FENCE_LINE.
+_LINE_LEADING_SPAN = re.compile(
+    r"^((?:[ \t>]|[-*+][ \t]|\d{1,9}[.)][ \t])*)(`{3,}(?=[^\n]*`))", re.M)
 # A backtick run (with the backslashes before it) or a blank line, which ends
 # a paragraph and so any code span (#26).
 _SPAN_TOKEN = re.compile(r"(\\*)(`+)|\n[ \t]*\n")
@@ -219,7 +224,11 @@ def _sanitize_prose(text: str) -> str:
     text = _INLINE_QUERY.sub(lambda m: m.group(1) + m.group(2) + ZERO_WIDTH_SPACE, text)
     # A fence that doesn't open at column 0 (inside a quote or list item, or
     # indented) is not kept as code: it becomes text. (Before code spans are
-    # found: its escaped run opens none.)
+    # found: its escaped run opens none.) A line-leading backtick run with a
+    # backtick later on the line is an inline code span, not a fence: a
+    # zero-width space in front keeps it code and leaves the line starting
+    # with no fence for any parser; a backslash would show the span as text (#28).
+    text = _LINE_LEADING_SPAN.sub(lambda m: m.group(1) + ZERO_WIDTH_SPACE + m.group(2), text)
     text = _FENCE_LINE.sub(r"\1\\\2", text)
     return _sanitize_inline(text)
 

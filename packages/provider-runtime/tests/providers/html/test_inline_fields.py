@@ -188,3 +188,32 @@ def test_sanitize_markdown_code_span_scan_is_linear():
     out = mt.sanitize_markdown(src)
     assert time.process_time() - t < 2.0
     assert "::" not in out
+
+
+# ── line-leading backtick runs that can't open a fence (#28) ──────────────────
+# A backtick fence's info string can't hold a backtick (CommonMark), so a
+# line-leading run with another backtick later on the line is an inline code
+# span. It stays one: a zero-width space goes in front (the line then starts
+# with no fence for any parser) instead of a backslash, which kills the span.
+# Anything else that could open a fence is still escaped.
+
+
+@pytest.mark.parametrize("src, want", [
+    (BT * 3 + "a" + BT + " b" + BT * 3 + " rest", ZW + BT * 3 + "a" + BT + " b" + BT * 3 + " rest"),
+    ("- " + BT * 3 + "a" + BT + " b" + BT * 3, "- " + ZW + BT * 3 + "a" + BT + " b" + BT * 3),
+    ("> " + BT * 4 + " x " + BT * 4, "> " + ZW + BT * 4 + " x " + BT * 4),
+    (BT * 4 + " x " + BT * 4, ZW + BT * 4 + " x " + BT * 4),
+    (BT * 3 + "a" + BT + " k:: v" + BT * 3, ZW + BT * 3 + "a" + BT + " k:" + ZW + ": v" + BT * 3),
+])
+def test_sanitize_markdown_line_leading_code_span_stays_code(src, want):
+    assert mt.sanitize_markdown(src) == want
+
+
+@pytest.mark.parametrize("src, want", [
+    ("- " + BT * 3 + "python", "- \\" + BT * 3 + "python"),
+    ("  " + BT * 3, "  \\" + BT * 3),
+    ("> ~~~ a" + BT, "> \\~~~ a" + BT),             # a tilde fence's info may hold a backtick
+    ("1. " + BT * 3 + "dataviewjs", "1. \\" + BT * 3 + "dataviewjs"),
+])
+def test_sanitize_markdown_possible_fence_openers_still_escaped(src, want):
+    assert mt.sanitize_markdown(src) == want

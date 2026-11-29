@@ -31,6 +31,12 @@ semver (no leading `v`) to match the release-tag convention.
   A paragraph right after a list became part of its last item, and one right
   after a quote became part of the quote; lists and quotes are now separated
   by a blank line.
+- **Inline code at the start of a line in a captured `.md` file stays code.**
+  A line starting with a run of three or more backticks that is an inline
+  code span, not a fence (a backtick follows later on the line), had its
+  first backtick escaped and showed as text. It now keeps its code span; a
+  zero-width space in front makes sure no viewer can read the line as a
+  fence.
 
 ## [0.10.0] — 2026-11-25
 
