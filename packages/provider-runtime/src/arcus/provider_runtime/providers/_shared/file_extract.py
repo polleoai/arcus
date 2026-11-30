@@ -34,6 +34,7 @@ Design notes:
 import contextlib
 import contextvars
 import os
+import posixpath
 import re
 import zipfile
 import subprocess
@@ -586,64 +587,135 @@ def _entry_index(name):
     return int(m.group(1)) if m else 0
 
 
+_REL_NS = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+
+
+def _local(tag):
+    return tag.rsplit("}", 1)[-1]
+
+
+def _part_targets(zf, part):
+    """{r:id: zip entry} from <part>'s relationships part (#3); {} if it is
+    missing or unreadable. Targets resolve against the part's folder, or the
+    package root when absolute; external targets are skipped."""
+    folder, base = posixpath.split(part)
+    try:
+        root = ET.fromstring(zf.read(posixpath.join(folder, "_rels", base + ".rels")))
+    except (KeyError, ET.ParseError, OSError, zipfile.BadZipFile):
+        return {}
+    out = {}
+    for el in root.iter():
+        if _local(el.tag) != "Relationship" or el.get("TargetMode") == "External":
+            continue
+        rid, target = el.get("Id"), el.get("Target") or ""
+        if not rid or not target:
+            continue
+        path = target.lstrip("/") if target.startswith("/") else posixpath.join(folder, target)
+        out[rid] = posixpath.normpath(path)
+    return out
+
+
+def _declared_parts(zf, part, item_tag, prefix):
+    """The parts <part> lists as <item_tag r:id=...> elements, in its declared
+    order, as (item element, zip entry) pairs, keeping only entries under
+    <prefix> (worksheets, not chartsheets). None when the relationships don't
+    resolve every item to a part in the package, or name one part twice: the
+    caller then pairs by position, as before (#3)."""
+    try:
+        root = ET.fromstring(zf.read(part))
+    except (KeyError, ET.ParseError, OSError, zipfile.BadZipFile):
+        return None
+    targets = _part_targets(zf, part)
+    if not targets:
+        return None
+    names = set(zf.namelist())
+    out, seen = [], set()
+    for el in root.iter():
+        if _local(el.tag) != item_tag:
+            continue
+        entry = targets.get(el.get(f"{{{_REL_NS}}}id") or "")
+        if entry is None or entry not in names or entry in seen:
+            return None  # a repeat too: each part is read once, so items <= parts
+        seen.add(entry)
+        if entry.startswith(prefix):
+            out.append((el, entry))
+    return out
+
+
+def _numbered_entries(zf, prefix):
+    """Zip entries <prefix>N.xml in numeric order."""
+    return sorted((n for n in zf.namelist() if n.startswith(prefix) and n.endswith(".xml")),
+                  key=_entry_index)
+
+
+def _pptx_slide_entries(zf):
+    """Slide parts in deck order: ppt/presentation.xml's slide list through its
+    relationships (#3), else slideN.xml in numeric order."""
+    declared = _declared_parts(zf, "ppt/presentation.xml", "sldId", "ppt/slides/")
+    if declared is not None:
+        return [entry for _, entry in declared]
+    return _numbered_entries(zf, "ppt/slides/slide")
+
+
+def _xlsx_sheet_entries(zf):
+    """(name, worksheet part) in workbook order: xl/workbook.xml's sheet list
+    through its relationships (#3), chartsheets left out; else names in
+    declaration order paired by position with sheetN.xml in numeric order.
+    Worksheet parts no sheet points at follow, as SheetN."""
+    declared = _declared_parts(zf, "xl/workbook.xml", "sheet", "xl/worksheets/")
+    if declared is not None:
+        pairs = [(el.get("name") or f"Sheet{i}", entry) for i, (el, entry) in enumerate(declared, start=1)]
+    else:
+        names = _xlsx_sheet_names_zf(zf)
+        pairs = [(names[i] if i < len(names) else f"Sheet{i+1}", entry)
+                 for i, entry in enumerate(_numbered_entries(zf, "xl/worksheets/sheet"))]
+        return pairs
+    used = {e for _, e in pairs}
+    for entry in _numbered_entries(zf, "xl/worksheets/sheet"):
+        if entry not in used:
+            pairs.append((f"Sheet{len(pairs) + 1}", entry))
+    return pairs
+
+
 def _pptx_units(filepath):
-    """Per-slide text from a pptx, 1-indexed by slide order (stdlib path)."""
-    units = []
+    """Per-slide text from a pptx, 1-indexed in deck order (stdlib path)."""
     try:
         with zipfile.ZipFile(filepath) as zf:
-            slide_entries = sorted(
-                (n for n in zf.namelist()
-                 if n.startswith("ppt/slides/slide") and n.endswith(".xml")),
-                key=_entry_index,
-            )
+            slide_entries = _pptx_slide_entries(zf)
     except (zipfile.BadZipFile, OSError):
-        return units
-    for i, entry in enumerate(slide_entries, start=1):
-        text = _zip_text_from(filepath, [entry], "t").strip()
-        units.append({"slide": i, "text": text})
-    return units
+        return []
+    return [{"slide": i, "text": _zip_text_from(filepath, [entry], "t").strip()}
+            for i, entry in enumerate(slide_entries, start=1)]
 
 
 def _xlsx_units(filepath):
-    """Per-sheet text from an xlsx. Sheet name from xl/workbook.xml in
-    declaration order, paired with xl/worksheets/sheetN.xml in name-sorted
-    order. This pairing is correct for the common case where sheet files are
-    created in declaration order; it degrades to positional labels if not."""
-    units = []
+    """Per-sheet text from an xlsx, labelled with each sheet's name in workbook
+    order (stdlib path). Names map to sheet parts through the workbook's
+    relationships (#3); a workbook without them is paired by position."""
     try:
         with zipfile.ZipFile(filepath) as zf:
-            names = _xlsx_sheet_names(filepath)  # ordered list of sheet names
-            sheet_entries = sorted(
-                (n for n in zf.namelist()
-                 if n.startswith("xl/worksheets/sheet") and n.endswith(".xml")),
-                key=_entry_index,
-            )
+            pairs = _xlsx_sheet_entries(zf)
     except (zipfile.BadZipFile, OSError):
-        return units
-    for i, entry in enumerate(sheet_entries):
-        sheet_name = names[i] if i < len(names) else f"Sheet{i+1}"
-        text = _zip_text_from(filepath, [entry], "t").strip()
-        units.append({"sheet": sheet_name, "text": text})
-    return units
+        return []
+    return [{"sheet": name, "text": _zip_text_from(filepath, [entry], "t").strip()}
+            for name, entry in pairs]
 
 
 def _xlsx_sheet_names(filepath):
     """Ordered sheet names from xl/workbook.xml; [] on failure."""
-    names = []
     try:
         with zipfile.ZipFile(filepath) as zf:
-            if "xl/workbook.xml" not in zf.namelist():
-                return names
-            root = ET.fromstring(zf.read("xl/workbook.xml"))
-    except (zipfile.BadZipFile, ET.ParseError, OSError, KeyError):
-        return names
-    for el in root.iter():
-        tag = el.tag.rsplit("}", 1)[-1] if "}" in el.tag else el.tag
-        if tag == "sheet":
-            name = el.get("name")
-            if name:
-                names.append(name)
-    return names
+            return _xlsx_sheet_names_zf(zf)
+    except (zipfile.BadZipFile, OSError):
+        return []
+
+
+def _xlsx_sheet_names_zf(zf):
+    try:
+        root = ET.fromstring(zf.read("xl/workbook.xml"))
+    except (KeyError, ET.ParseError, OSError, zipfile.BadZipFile):
+        return []
+    return [el.get("name") for el in root.iter() if _local(el.tag) == "sheet" and el.get("name")]
 
 
 # ── pure-pip structured tier ([office] extra: openpyxl / python-pptx / python-docx) ──
@@ -804,11 +876,7 @@ def _extract_xlsx(filepath):
     if not text:
         try:
             with zipfile.ZipFile(filepath) as zf:
-                sheet_entries = sorted(
-                    (n for n in zf.namelist()
-                     if n.startswith('xl/worksheets/sheet') and n.endswith('.xml')),
-                    key=_entry_index,
-                )
+                sheet_entries = [entry for _, entry in _xlsx_sheet_entries(zf)]
         except (zipfile.BadZipFile, OSError):
             sheet_entries = []
         shared_text = _zip_text_from(filepath, ['xl/sharedStrings.xml'], 't')
@@ -837,11 +905,7 @@ def _extract_pptx(filepath):
     if not text:
         try:
             with zipfile.ZipFile(filepath) as zf:
-                slide_entries = sorted(
-                    (n for n in zf.namelist()
-                     if n.startswith('ppt/slides/slide') and n.endswith('.xml')),
-                    key=_entry_index,
-                )
+                slide_entries = _pptx_slide_entries(zf)
         except (zipfile.BadZipFile, OSError):
             slide_entries = []
         text = _zip_text_from(filepath, slide_entries, 't')

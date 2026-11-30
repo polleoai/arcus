@@ -6,6 +6,16 @@ semver (no leading `v`) to match the release-tag convention.
 
 ## [Unreleased]
 
+### Fixed
+- **Sheet names and slide numbers on xlsx and pptx segments follow the file's
+  own order.** Without the optional Office libraries, a sheet's name was
+  paired with sheet files by position and slides were numbered by file name,
+  so a workbook or deck whose sheets or slides had been reordered, deleted or
+  inserted could label a segment with the wrong sheet name or slide number,
+  and its text came out in file order. Names and numbers now follow the
+  workbook's sheet list and the deck's slide list, as the Office libraries
+  read them; files without that information are read as before.
+
 ## [0.11.0] — 2026-11-29
 
 With a URL guard installed, plain HTTP fetches now connect only to an address
