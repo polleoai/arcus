@@ -18,6 +18,78 @@ from arcus.provider_runtime import url_guard
 from arcus.provider_runtime.providers._shared.markdown_text import break_field_seps, escape_md_text, markdown_url
 
 
+class PageText(str):
+    """A page's markdown (a plain str to every caller) that also carries the
+    page's embedded videos (#29): `videos` is a list, in document order, of
+    {url, kind, poster, title, caption, md, after}: md is the video's lines in
+    the body, after the text of the paragraph before it (a placement hint)."""
+
+    def __new__(cls, text, videos=()):
+        obj = super().__new__(cls, text)
+        obj.videos = list(videos)
+        return obj
+
+
+def _html2md(html, base_url):
+    """html2md on rendered HTML (never fetches): (markdown, videos), or None."""
+    import os, subprocess, json
+    here = os.path.dirname(os.path.abspath(__file__))
+    html2md = os.path.join(here, 'html2md.mjs')
+    if not os.path.isfile(html2md):
+        return None
+    try:
+        result = subprocess.run(
+            ['node', html2md, '--base-url', base_url, '--videos'], input=html,
+            capture_output=True, text=True, timeout=30,
+        )
+    except (subprocess.TimeoutExpired, OSError):
+        return None
+    if result.returncode != 0:
+        return None
+    videos = []
+    for line in result.stderr.splitlines():
+        if line.startswith('ARCUS_VIDEOS '):
+            try:
+                got = json.loads(line[len('ARCUS_VIDEOS '):])
+            except ValueError:
+                got = []
+            videos = [v for v in got if isinstance(v, dict) and isinstance(v.get('md'), str)]
+    return result.stdout, videos
+
+
+def _norm(s):
+    return re.sub(r'[\W_]+', '', (s or '').lower())
+
+
+def _place_videos(text, videos):
+    """Put each video's lines after the paragraph that preceded it on the page
+    (the first one at or after the previous video's place whose text holds the
+    end of that paragraph), or at the end; in order (#29). The plain-text
+    fallback reads the page's text, which has no trace of a player."""
+    paras = text.split('\n\n')
+    start = 0
+    for v in videos:
+        tail = _norm(v.get('after'))[-80:]
+        at = -1
+        if tail:
+            for i in range(start, len(paras)):
+                if tail in _norm(paras[i]):
+                    at = i
+                    break
+        if at == -1:
+            paras.append(v['md'])
+            start = len(paras)
+        else:
+            paras.insert(at + 1, v['md'])
+            start = at + 2
+            # The figure caption the page showed as text is now under the video.
+            cap = _norm(v.get('caption'))
+            nxt = _norm(paras[start]) if start < len(paras) else ''
+            if cap and nxt and cap in nxt and len(nxt) <= len(cap) + 20:
+                del paras[start]
+    return '\n\n'.join(paras)
+
+
 class BrowserNotInstalledError(RuntimeError):
     """Playwright's bundled Chromium is missing on this machine."""
 
@@ -1156,10 +1228,9 @@ def _render_via_html2md(page, url, deep=False):
     progressive-content sites that the default timing leaves with
     nav-only captures).
     """
-    import os, subprocess
+    import os
     here = os.path.dirname(os.path.abspath(__file__))
-    html2md = os.path.join(here, 'html2md.mjs')
-    if not os.path.isfile(html2md):
+    if not os.path.isfile(os.path.join(here, 'html2md.mjs')):
         return None
     try:
         # Three-stage wait. domcontentloaded fires when the HTML is parsed
@@ -1201,24 +1272,18 @@ def _render_via_html2md(page, url, deep=False):
         html = page.evaluate(_RENDERED_HTML_JS)
     except Exception:
         return None
-    try:
-        # Convert the DOM the browser rendered (#13). `--base-url` resolves
-        # relative hrefs/img-srcs against the page's final URL (after any
-        # redirect) and never fetches: html2md's own `--url` mode would
-        # download the page again, statically and outside the URL guard,
-        # and convert that copy instead.
-        base_url = getattr(page, 'url', None) or url
-        argv = ['node', html2md, '--base-url', base_url]
-        result = subprocess.run(
-            argv, input=html,
-            capture_output=True, text=True, timeout=30,
-        )
-        if result.returncode == 0 and len(result.stdout.strip()) > 200:
-            md = _resolve_relative_urls_in_markdown(result.stdout, base_url)
-            return _strip_spa_chrome(md)
-    except (subprocess.TimeoutExpired, OSError):
-        pass
-    return None
+    # Convert the DOM the browser rendered (#13). `--base-url` resolves
+    # relative hrefs/img-srcs against the page's final URL (after any
+    # redirect) and never fetches: html2md's own `--url` mode would
+    # download the page again, statically and outside the URL guard,
+    # and convert that copy instead.
+    base_url = getattr(page, 'url', None) or url
+    converted = _html2md(html, base_url)
+    if converted is None or len(converted[0].strip()) <= 200:
+        return None
+    md = _strip_spa_chrome(_resolve_relative_urls_in_markdown(converted[0], base_url))
+    # The videos whose lines made it into the body (#29).
+    return PageText(md, [v for v in converted[1] if v['md'] in md])
 
 
 def _resolve_relative_urls_in_markdown(text, base_url):
@@ -1336,9 +1401,9 @@ def _fetch_page(url, _session, deep=False):
         except Exception:
             page.wait_for_timeout(5000)
 
-        text = _pick_main_text(page)
+        md = _fallback_markdown(page, getattr(page, 'url', None) or url)
         browser.close()
-        return _plain_text_to_markdown(text) if text else None
+        return md
 
 
 # Content-root choice for the plain-text fallback (#10), mirroring html2md.mjs:
@@ -1459,6 +1524,23 @@ def _pick_main_text(page):
             continue
         return text
     return body if body_len > 100 else None
+
+
+def _fallback_markdown(page, base_url):
+    """The plain-text fallback's markdown: the content root's text, with the
+    page's embedded videos (#29) placed after the paragraphs they followed.
+    The videos are read from the DOM before the picker removes anything."""
+    videos = []
+    try:
+        converted = _html2md(page.evaluate(_RENDERED_HTML_JS), base_url)
+        if converted is not None:
+            videos = converted[1]
+    except Exception:
+        pass  # the text without its videos
+    text = _pick_main_text(page)
+    if not text:
+        return None
+    return PageText(_place_videos(_plain_text_to_markdown(text), videos), videos)
 
 
 def _plain_text_to_markdown(text):

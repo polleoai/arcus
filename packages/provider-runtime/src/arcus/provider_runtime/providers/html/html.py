@@ -7,7 +7,7 @@ Dispatch:
     so cache_hit_exists() works without a metadata round-trip. The page's actual
     <title> goes in frontmatter, not in the slug.
   - extract() — dispatches by `is_xcom`. Generic path wraps fetch_page (returns
-    str). XCom path wraps fetch_x_tweet (returns {text, images}); the images
+    str; a PageText whose `videos` become extractor_detail["videos"], #29). XCom path wraps fetch_x_tweet (returns {text, images}); the images
     list rides as extractor_detail since arcus has no inline-image storage.
 """
 
@@ -145,6 +145,12 @@ class HtmlProvider:
                 error=f"fetch_page raised: {e}",
             )
 
+        # The page's embedded videos (#29), from fetch_page's PageText: listed
+        # in extractor_detail["videos"] only when there are any.
+        videos = [
+            {k: v.get(k) for k in ("url", "kind", "poster", "title", "caption")}
+            for v in (getattr(body, "videos", None) or [])
+        ]
         body = body or ""
 
         # reveal.js slide-deck recovery. The generic path mis-extracts decks
@@ -172,10 +178,13 @@ class HtmlProvider:
 
         context.emit_progress("extracting")
         title = _derive_title(body, slug)
+        detail = {"extractor": "fetch_page"}
+        if videos:
+            detail["videos"] = videos
         return ExtractionResult(
             status="success",
             kind="html",
-            extractor_detail={"extractor": "fetch_page"},
+            extractor_detail=detail,
             metadata=SourceMetadata(
                 source=url,
                 source_id=url,
