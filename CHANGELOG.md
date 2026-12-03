@@ -6,10 +6,12 @@ semver (no leading `v`) to match the release-tag convention.
 
 ## [Unreleased]
 
-## [0.11.1] — 2026-12-04
+## [0.12.0] — 2026-12-03
 
 Videos embedded in web pages now show up in the capture, and sheet names and
-slide numbers on Office segments follow the file's own order.
+slide numbers on Office segments follow the file's own order. The new videos
+list is a feature, hence the minor version; pages without videos give the same
+result as before.
 
 ### Added
 - **Embedded videos on web pages are kept.** A video shown by a JS player, a
