@@ -17,6 +17,9 @@ const titleOnly = args.includes('--title-only');
 const url = urlFlag !== -1 ? args[urlFlag + 1] : null;
 const baseFlag = args.indexOf('--base-url');
 const baseUrl = baseFlag !== -1 ? args[baseFlag + 1] : url;
+// --videos: also write the page's embedded videos to stderr, one line
+// "ARCUS_VIDEOS <json list>" (#29).
+const wantVideos = args.includes('--videos');
 
 async function getHtml() {
   if (url) {
@@ -237,15 +240,327 @@ function pickContentRoot(html) {
   return root;
 }
 
-function htmlToMarkdown(html, baseUrl) {
+// ── Embedded videos (#29) ───────────────────────────────────────────────────
+//
+// A video played by a JS player, a <video> element or a video site's iframe is
+// kept at its place: "[Video: <title>](<url>)", then its caption as an italic
+// line, and one entry in document order in the videos list (--videos writes it
+// to stderr as "ARCUS_VIDEOS <json>"). Nothing is fetched. Sources:
+//   - <video src> / <video><source src type>: kind from the type or extension;
+//   - <mux-player> / <mux-video playback-id>: Mux HLS stream and thumbnail;
+//   - YouTube / Vimeo / Loom iframes: kind "embed", the canonical watch URL;
+//   - Mux playback ids in the page's embedded data (Sanity "videoEmbed" blocks
+//     and the like), for players that render nothing until scrolled into view
+//     (an empty <mux-player> placeholder) or not at all in the server HTML.
+//     Such a video goes where its player placeholder or its figure (matched by
+//     caption) is, or else after the paragraph that precedes its block.
+// Each video is held as a placeholder token until the end, like code.
+const VIDEO_OPEN = String.fromCharCode(0xE002);
+const VIDEO_CLOSE = String.fromCharCode(0xE003);
+const VIDEO_MARK_RE = new RegExp(`[${VIDEO_OPEN}${VIDEO_CLOSE}]`, 'g');
+const VIDEO_REF_RE = new RegExp(`${VIDEO_OPEN}(\\d+)${VIDEO_CLOSE}`, 'g');
+const VIDEO_TOKEN_TEST_RE = new RegExp(`${VIDEO_OPEN}\\d+${VIDEO_CLOSE}`);
+const MUX_ID_RE = /^[A-Za-z0-9]+$/;
+const DATA_VIDEO_MAX = 50;  // playback ids looked at per page (each costs a local scan)
+const VIDEO_MAX = 200;  // videos kept per page; any further video element is dropped, as before #29
+
+function muxVideo(id) {
+  return { url: `https://stream.mux.com/${id}.m3u8`, kind: 'hls', poster: `https://image.mux.com/${id}/thumbnail.jpg` };
+}
+
+function fileKind(url, type) {
+  const t = (type || '').toLowerCase();
+  const path = url.split(/[?#]/)[0].toLowerCase();
+  if (t.includes('mpegurl') || path.endsWith('.m3u8')) return 'hls';
+  if (t.includes('webm') || path.endsWith('.webm')) return 'webm';
+  return 'mp4';
+}
+
+function oneLine(s) { return (s || '').replace(/\s+/g, ' ').trim(); }
+
+// A video site's player iframe → its watch URL (or null).
+function iframeVideo(src) {
+  let m;
+  if ((m = /^https:\/\/(?:www\.)?youtube(?:-nocookie)?\.com\/embed\/([A-Za-z0-9_-]{6,20})(?:[?#]|$)/i.exec(src))) {
+    return { url: `https://www.youtube.com/watch?v=${m[1]}`, kind: 'embed', poster: `https://i.ytimg.com/vi/${m[1]}/hqdefault.jpg` };
+  }
+  if ((m = /^https:\/\/player\.vimeo\.com\/video\/(\d{1,15})(?:[?#/]|$)/i.exec(src))) {
+    return { url: `https://vimeo.com/${m[1]}`, kind: 'embed', poster: null };
+  }
+  if ((m = /^https:\/\/(?:www\.)?loom\.com\/embed\/([0-9a-f]{16,64})(?:[?#]|$)/i.exec(src))) {
+    return { url: `https://www.loom.com/share/${m[1]}`, kind: 'embed', poster: null };
+  }
+  return null;
+}
+
+function httpUrl(src, baseUrl) {
+  if (!src) return null;
+  const u = resolveUrl(src.trim(), baseUrl);
+  return /^https?:\/\/[^\s/?#]/i.test(u) ? u : null;
+}
+
+// One video element (balanced markup, attributes rebuilt) → a video, a slot
+// (a Mux player with no id yet: filled from the page data), or null.
+function elementVideo(tag, attrs, inner, baseUrl) {
+  const title = oneLine(attrValue(attrs, 'metadata-video-title') || attrValue(attrs, 'title')
+    || attrValue(attrs, 'aria-label') || '');
+  if (tag === 'mux-player' || tag === 'mux-video') {
+    const raw = attrValue(attrs, 'playback-id') ?? attrValue(attrs, 'playbackid');
+    if (raw === null || !raw.trim()) return { slot: true, title, caption: '' };
+    const id = raw.split('?')[0].trim();
+    if (!MUX_ID_RE.test(id)) return null;
+    const v = muxVideo(id);
+    const poster = httpUrl(attrValue(attrs, 'poster'), baseUrl);
+    return { ...v, poster: poster || v.poster, title, caption: '' };
+  }
+  if (tag === 'iframe') {
+    const src = httpUrl(attrValue(attrs, 'src') || attrValue(attrs, 'data-src'), baseUrl);
+    const v = src ? iframeVideo(src) : null;
+    return v ? { ...v, title, caption: '' } : null;
+  }
+  // <video>
+  let url = httpUrl(attrValue(attrs, 'src'), baseUrl), type = attrValue(attrs, 'type');
+  if (!url) {
+    for (const s of inner.matchAll(/<source(?![\w-])[^>]*>/gi)) {
+      const u = httpUrl(attrValue(s[0], 'src'), baseUrl);
+      if (u) { url = u; type = attrValue(s[0], 'type'); break; }
+    }
+  }
+  if (!url) return null;
+  return { url, kind: fileKind(url, type), poster: httpUrl(attrValue(attrs, 'poster'), baseUrl), title, caption: '' };
+}
+
+const VIDEO_EL_RE = /<(video|mux-player|mux-video|iframe)(?![\w-])([^>]*?)(\s\/)?>(?:([\s\S]*?)<\/\1\s*>)?/gi;
+
+// Replace each video element in html by a token (pushed to vids); a video
+// iframe of an unknown site is left for stripChrome; other unusable ones go.
+function tokenizeVideoElements(html, baseUrl, vids, found) {
+  return html.replace(VIDEO_EL_RE, (whole, tag, attrs, _selfClose, inner) => {
+    tag = tag.toLowerCase();
+    const v = vids.length < VIDEO_MAX ? elementVideo(tag, attrs, inner || '', baseUrl) : null;
+    if (!v) return tag === 'iframe' ? whole : '';
+    vids.push(v);
+    found.push(v);
+    return `\n\n${VIDEO_OPEN}${vids.length - 1}${VIDEO_CLOSE}\n\n`;
+  });
+}
+
+// Figure caption text, without parts hidden from screen readers ("FIG. 01").
+function captionText(html) {
+  const shown = html.replace(/<([a-z][\w-]*)(?![\w-])[^>]*\saria-hidden="true"[^>]*>[\s\S]*?<\/\1\s*>/gi, '');
+  return oneLine(decodeEntities(stripTags(shown)));
+}
+
+function norm(s) { return (s || '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ''); }
+
+function takeDataByCaption(data, caption) {
+  const c = norm(caption);
+  if (!c) return null;
+  const d = data.find((x) => !x.used && norm(x.caption) && c.includes(norm(x.caption)));
+  if (d) d.used = true;
+  return d || null;
+}
+
+function markVideos(html, baseUrl, vids, data) {
+  html = html.replace(/<figure(?![\w-])[^>]*>([\s\S]*?)<\/figure\s*>/gi, (whole, inner) => {
+    const capRe = /<figcaption(?![\w-])[^>]*>([\s\S]*?)<\/figcaption\s*>/i;
+    const cap = capRe.exec(inner);
+    const caption = cap ? captionText(cap[1]) : '';
+    const found = [];
+    let body = tokenizeVideoElements(inner, baseUrl, vids, found);
+    if (!found.length) {
+      // A video box the player hasn't filled: matched to the page data by caption.
+      const d = vids.length < VIDEO_MAX ? takeDataByCaption(data, caption) : null;
+      if (!d) return whole;
+      vids.push({ ...d });
+      return `\n\n${VIDEO_OPEN}${vids.length - 1}${VIDEO_CLOSE}\n\n`;
+    }
+    const first = found[0];
+    if (first.slot) {
+      const d = takeDataByCaption(data, caption);
+      if (d) Object.assign(first, d, { slot: false });
+    }
+    if (caption && !first.caption) first.caption = caption;
+    return cap ? body.replace(capRe, '') : body;
+  });
+  return tokenizeVideoElements(html, baseUrl, vids, []);
+}
+
+// ── page data: Mux playback ids in <script> JSON ─────────────────────────
+
+// Index of the innermost "{" or "[" still open before i (JSON strings skipped,
+// scanning backwards from a point outside any string), or -1.
+function containerStart(s, i) {
+  let depth = 0, inStr = false;
+  for (let p = i - 1; p >= 0; p--) {
+    const c = s[p];
+    if (c === '"') {
+      let b = 0;
+      for (let q = p - 1; q >= 0 && s[q] === '\\'; q--) b++;
+      if (b % 2 === 0) inStr = !inStr;
+      continue;
+    }
+    if (inStr) continue;
+    if (c === '}' || c === ']') depth++;
+    else if (c === '{' || c === '[') { if (depth === 0) return p; depth--; }
+  }
+  return -1;
+}
+
+// The JSON value starting at s[i] ("{" or "["), parsed, with its end; or null.
+function jsonAt(s, i) {
+  let depth = 0, inStr = false;
+  for (let p = i; p < s.length; p++) {
+    const c = s[p];
+    if (inStr) { if (c === '\\') p++; else if (c === '"') inStr = false; continue; }
+    if (c === '"') inStr = true;
+    else if (c === '{' || c === '[') depth++;
+    else if (c === '}' || c === ']') {
+      if (--depth === 0) {
+        try { return { value: JSON.parse(s.slice(i, p + 1)), end: p + 1 }; } catch { return null; }
+      }
+    }
+  }
+  return null;
+}
+
+function blockText(b) {
+  if (!b || typeof b !== 'object' || !Array.isArray(b.children)) return '';
+  return oneLine(b.children.map((c) => (c && typeof c.text === 'string' ? c.text : '')).join(''));
+}
+
+function isMux(v) { return v && typeof v === 'object' && !Array.isArray(v) && typeof v.playbackId === 'string'; }
+
+function collectDataVideos(html) {
+  const out = [], seen = new Set();
+  let budget = DATA_VIDEO_MAX;
+  // Script bodies by a forward indexOf scan (linear, #22): "<script", its ">",
+  // then the next "</script".
+  const lower = html.toLowerCase();
+  for (let i = lower.indexOf('<script'); i !== -1; ) {
+    const gt = lower.indexOf('>', i);
+    if (gt === -1) break;
+    const close = lower.indexOf('</script', gt);
+    if (close === -1) break;
+    const next = lower.indexOf('<script', close);
+    const named = /[\w-]/.test(lower[i + 7] || '');  // <scripts>, <script-x>: not a script
+    let s = named ? '' : html.slice(gt + 1, close);
+    i = next;
+    if (!s.includes('playbackId')) continue;
+    // JSON inside a JS string literal (one level of escaping): unescape once.
+    if (s.includes('\\"playbackId\\"')) s = s.replace(/\\(["\\/])/g, '$1');
+    for (const k of s.matchAll(/"playbackId"\s*:\s*"/g)) {
+      if (budget-- <= 0) return out;
+      const muxStart = containerStart(s, k.index);
+      if (muxStart < 0 || s[muxStart] !== '{') continue;
+      const parentStart = containerStart(s, muxStart);
+      let blockStart = muxStart, block = null;
+      if (parentStart >= 0 && s[parentStart] === '{') {
+        const p = jsonAt(s, parentStart);
+        if (p && typeof p.value._type === 'string') { blockStart = parentStart; block = p.value; }
+      }
+      if (seen.has(blockStart)) continue;
+      seen.add(blockStart);
+      let mux;
+      if (block) {
+        const props = Object.entries(block).filter(([, v]) => isMux(v));
+        mux = (props.find(([key]) => !/mobile/i.test(key)) || props[0] || [])[1];
+      } else {
+        const m = jsonAt(s, muxStart);
+        mux = m && isMux(m.value) ? m.value : null;
+      }
+      if (!mux || !MUX_ID_RE.test(mux.playbackId)) continue;
+      // The block before it (portable text): its text says where the video goes.
+      let q = blockStart - 1;
+      while (q >= 0 && /\s/.test(s[q])) q--;
+      let after = '';
+      if (s[q] === ',') {
+        q--;
+        while (q >= 0 && /\s/.test(s[q])) q--;
+        if (s[q] === '}') {
+          const prevStart = containerStart(s, q);
+          const prev = prevStart >= 0 ? jsonAt(s, prevStart) : null;
+          if (prev) after = blockText(prev.value);
+        }
+      }
+      const src = block || mux;
+      out.push({
+        ...muxVideo(mux.playbackId),
+        title: oneLine(typeof mux.title === 'string' ? mux.title : (typeof src.title === 'string' ? src.title : '')),
+        caption: oneLine(typeof src.caption === 'string' ? src.caption : ''),
+        after,
+      });
+    }
+  }
+  return out;
+}
+
+// ── placement: tokens → markdown lines, and the videos list ──────────────
+
+function videoMarkdown(v) {
+  const label = v.title ? `Video: ${escapeText(v.title)}` : 'Video';
+  const line = `[${label}](${markdownUrl(v.url)})`;
+  return v.caption ? `${line}\n\n*${escapeText(v.caption).replace(/[*_]/g, '\\$&')}*` : line;
+}
+
+// The videos list and each token's lines, in one pass over the paragraphs
+// (linear, #22): a video's placement hint is the last paragraph before it.
+function placeVideos(text, vids, data, list) {
+  // Id-less players left: the page data's videos not placed yet, in order,
+  // when there are exactly as many.
+  const slots = vids.filter((v) => v.slot);
+  const left = data.filter((d) => !d.used);
+  if (slots.length && slots.length === left.length) {
+    slots.forEach((v, k) => { Object.assign(v, left[k], { slot: false, caption: left[k].caption || v.caption }); left[k].used = true; });
+  }
+  // The rest of the page data: after the paragraph before its block, else at the end.
+  let paras = text.split('\n\n');
+  let from = 0;
+  for (const d of data.filter((x) => !x.used)) {
+    vids.push({ ...d });
+    const tok = `${VIDEO_OPEN}${vids.length - 1}${VIDEO_CLOSE}`;
+    const tail = norm(d.after).slice(-80);
+    let at = -1;
+    if (tail) for (let i = from; i < paras.length; i++) if (norm(paras[i]).includes(tail)) { at = i; break; }
+    if (at === -1) { paras.push(tok); from = paras.length; } else { paras.splice(at + 1, 0, tok); from = at + 2; }
+  }
+  const seenUrls = new Set();
+  let last = '';
+  paras = paras.map((p) => {
+    if (!VIDEO_TOKEN_TEST_RE.test(p)) {
+      if (p.trim()) last = p.trim();
+      return p;
+    }
+    return p.replace(VIDEO_REF_RE, (_, k) => {
+      const v = vids[Number(k)];
+      if (!v || v.slot || !markdownUrl(v.url) || seenUrls.has(v.url)) return '';
+      seenUrls.add(v.url);
+      const md = videoMarkdown(v);
+      list.push({ url: v.url, kind: v.kind, poster: v.poster ?? null, title: v.title || '', caption: v.caption || '',
+        md, after: last.slice(-200) });
+      return md;
+    });
+  });
+  return paras.join('\n\n');
+}
+
+function htmlToMarkdown(html, baseUrl, videos = []) {
+  // Embedded videos (#29): a page can't forge a placeholder; the page data is
+  // read before anything (scripts included) is stripped.
+  html = html.replace(VIDEO_MARK_RE, '');
+  const data = collectDataVideos(html);
+  const vids = [];
+
   // Linear time (#22): every rule below sees balanced, canonical markup.
   let text = pickContentRoot(balanceMarkup(html));
 
   // Remove HTML comments, then unmarked site menus (see stripLinkMenus; before
   // stripChrome, so a title heading inside chrome still marks where the
-  // content starts), then page chrome (see stripChrome).
+  // content starts), then videos (before stripChrome drops iframes), then page
+  // chrome (see stripChrome).
   text = text.replace(/<!--[\s\S]*?-->/g, '');
   text = stripLinkMenus(text);
+  text = markVideos(text, baseUrl, vids, data);
   text = stripChrome(text);
 
   // Page text stays text (#23): escapeMarkup decodes each text node once and
@@ -272,6 +587,7 @@ function htmlToMarkdown(html, baseUrl) {
   text = text.replace(/<a(?![\w-])([^>]*)>([\s\S]*?)<\/a\s*>/gi, (_, attrs, c) => {
     const href = attrValue(attrs, 'href');
     if (href === null) return c;  // not a link: keep its content
+    if (VIDEO_TOKEN_TEST_RE.test(c)) return c;  // a video inside a link stays the video (#29)
     const label = stripTags(c).trim();
     if (!label) return '';
     if (href.startsWith('#')) return label;
@@ -352,7 +668,9 @@ function htmlToMarkdown(html, baseUrl) {
   text = text.replace(/^[ \t]+/gm, (m) => m.replace(/\t/g, '  ')); // tabs to spaces
   text = text.trim();
 
-  return text;
+  // Videos last (#29): each token becomes its finished lines, in document order.
+  text = placeVideos(text, vids, data, videos);
+  return text.replace(/\n{3,}/g, '\n\n').trim();
 }
 
 // ── Linear time (#22) ───────────────────────────────────────────────────────
@@ -681,9 +999,11 @@ try {
     stdout.write(extractTitle(html) + '\n');
   } else {
     const title = extractTitle(html);
-    const md = htmlToMarkdown(html, baseUrl);
+    const videos = [];
+    const md = htmlToMarkdown(html, baseUrl, videos);
     if (title) stdout.write(`# ${title}\n\n`);
     stdout.write(md + '\n');
+    if (wantVideos) process.stderr.write(`ARCUS_VIDEOS ${JSON.stringify(videos)}\n`);
   }
 } catch (err) {
   process.stderr.write(`error: ${err.message}\n`);

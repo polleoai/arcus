@@ -6,6 +6,18 @@ semver (no leading `v`) to match the release-tag convention.
 
 ## [Unreleased]
 
+### Added
+- **Embedded videos on web pages are kept.** A video shown by a JS player, a
+  `<video>` element or a YouTube, Vimeo or Loom iframe used to vanish from the
+  capture without a trace. Each one now appears at its place in the body as
+  `[Video: <title>](<url>)`, with its caption as an italic line below, and in
+  `extractor_detail["videos"]` (present when a page has videos), in document
+  order: `{url, kind, poster, title, caption}`, where kind is `hls`, `mp4`,
+  `webm` or `embed`. Mux players, including ones that load only when
+  scrolled into view and whose IDs sit in the page's embedded data, give the
+  HLS stream URL and thumbnail; a desktop variant is preferred over a mobile
+  one. Nothing extra is fetched: URLs come from the page's markup and data.
+
 ### Fixed
 - **Sheet names and slide numbers on xlsx and pptx segments follow the file's
   own order.** Without the optional Office libraries, a sheet's name was
