@@ -6,6 +6,11 @@ semver (no leading `v`) to match the release-tag convention.
 
 ## [Unreleased]
 
+## [0.11.1] — 2026-12-04
+
+Videos embedded in web pages now show up in the capture, and sheet names and
+slide numbers on Office segments follow the file's own order.
+
 ### Added
 - **Embedded videos on web pages are kept.** A video shown by a JS player, a
   `<video>` element or a YouTube, Vimeo or Loom iframe used to vanish from the
