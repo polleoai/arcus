@@ -22,18 +22,20 @@ from arcus.provider_runtime.providers._shared.markdown_text import break_field_s
 
 class PageText(str):
     """A page's markdown (a plain str to every caller) that also carries the
-    page's embedded videos (#29): `videos` is a list, in document order, of
-    {url, kind, poster, title, caption, md, after}: md is the video's lines in
-    the body, after the text of the paragraph before it (a placement hint)."""
+    page's embedded videos (#29) and audio (#32): `videos` and `audio` are
+    lists, in document order, of {url, kind, poster, title, caption, md, after,
+    n}: md is the item's lines in the body, after the text of the paragraph
+    before it (a placement hint); n is its place among both lists."""
 
-    def __new__(cls, text, videos=()):
+    def __new__(cls, text, videos=(), audio=()):
         obj = super().__new__(cls, text)
         obj.videos = list(videos)
+        obj.audio = list(audio)
         return obj
 
 
 def _html2md(html, base_url):
-    """html2md on rendered HTML (never fetches): (markdown, videos), or None."""
+    """html2md on rendered HTML (never fetches): (markdown, videos, audio), or None."""
     import os, subprocess, json
     here = os.path.dirname(os.path.abspath(__file__))
     html2md = os.path.join(here, 'html2md.mjs')
@@ -48,15 +50,16 @@ def _html2md(html, base_url):
         return None
     if result.returncode != 0:
         return None
-    videos = []
+    media = {'ARCUS_VIDEOS': [], 'ARCUS_AUDIO': []}
     for line in result.stderr.splitlines():
-        if line.startswith('ARCUS_VIDEOS '):
+        name, _, rest = line.partition(' ')
+        if name in media:
             try:
-                got = json.loads(line[len('ARCUS_VIDEOS '):])
+                got = json.loads(rest)
             except ValueError:
                 got = []
-            videos = [v for v in got if isinstance(v, dict) and isinstance(v.get('md'), str)]
-    return result.stdout, videos
+            media[name] = [v for v in got if isinstance(v, dict) and isinstance(v.get('md'), str)]
+    return result.stdout, media['ARCUS_VIDEOS'], media['ARCUS_AUDIO']
 
 
 def _norm(s):
@@ -1284,8 +1287,9 @@ def _render_via_html2md(page, url, deep=False):
     if converted is None or len(converted[0].strip()) <= 200:
         return None
     md = _strip_spa_chrome(_resolve_relative_urls_in_markdown(converted[0], base_url))
-    # The videos whose lines made it into the body (#29).
-    return PageText(md, [v for v in converted[1] if v['md'] in md])
+    # The videos (#29) and audio (#32) whose lines made it into the body.
+    return PageText(md, [v for v in converted[1] if v['md'] in md],
+                    [a for a in converted[2] if a['md'] in md])
 
 
 def _resolve_relative_urls_in_markdown(text, base_url):
@@ -1682,21 +1686,22 @@ def _pick_main_text(page, tables=None, nonce=""):
 
 def _fallback_markdown(page, base_url):
     """The plain-text fallback's markdown: the content root's text, with the
-    page's embedded videos (#29) placed after the paragraphs they followed.
-    The videos are read from the DOM before the picker removes anything."""
-    videos = []
+    page's embedded videos (#29) and audio (#32) placed after the paragraphs
+    they followed. They are read from the DOM before the picker removes anything."""
+    videos, audio = [], []
     try:
         converted = _html2md(page.evaluate(_RENDERED_HTML_JS), base_url)
         if converted is not None:
-            videos = converted[1]
+            videos, audio = converted[1], converted[2]
     except Exception:
-        pass  # the text without its videos
+        pass  # the text without its media
     tables, nonce = [], secrets.token_hex(8)
     text = _pick_main_text(page, tables, nonce)
     if not text:
         return None
     md = _put_lists(_put_tables(_plain_text_to_markdown(text), tables, nonce), nonce)
-    return PageText(_place_videos(md, videos), videos)
+    media = sorted(videos + audio, key=lambda m: m.get('n') if isinstance(m.get('n'), int) else 0)
+    return PageText(_place_videos(md, media), videos, audio)
 
 
 def _plain_text_to_markdown(text):

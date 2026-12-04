@@ -26,6 +26,16 @@ semver (no leading `v`) to match the release-tag convention.
   This holds in the plain-text fallback, in reveal.js slide decks and for EPUB
   books read without pandoc.
 
+### Added
+- **More embedded media is kept.** Videos from Wistia, Dailymotion, Twitch and
+  TikTok players now appear in the text and in `extractor_detail["videos"]`
+  like YouTube, Vimeo and Loom ones. Audio is kept too: an audio player or a
+  Spotify, Apple Podcasts or SoundCloud embed becomes an
+  `[Audio: <title>](<url>)` line where it sits, and is listed in
+  `extractor_detail["audio"]` (`{url, kind, poster, title, caption}`, in page
+  order), present only when the page has audio. Players from other sites and
+  sources that are not http(s) are still left out.
+
 ## [0.12.0] — 2026-12-03
 
 Videos embedded in web pages now show up in the capture, and sheet names and

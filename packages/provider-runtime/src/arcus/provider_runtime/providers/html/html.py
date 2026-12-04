@@ -145,12 +145,13 @@ class HtmlProvider:
                 error=f"fetch_page raised: {e}",
             )
 
-        # The page's embedded videos (#29), from fetch_page's PageText: listed
-        # in extractor_detail["videos"] only when there are any.
-        videos = [
-            {k: v.get(k) for k in ("url", "kind", "poster", "title", "caption")}
-            for v in (getattr(body, "videos", None) or [])
-        ]
+        # The page's embedded videos (#29) and audio (#32), from fetch_page's
+        # PageText: listed in extractor_detail["videos"] / ["audio"] only when
+        # there are any.
+        def media(name):
+            return [{k: v.get(k) for k in ("url", "kind", "poster", "title", "caption")}
+                    for v in (getattr(body, name, None) or [])]
+        videos, audio = media("videos"), media("audio")
         body = body or ""
 
         # reveal.js slide-deck recovery. The generic path mis-extracts decks
@@ -181,6 +182,8 @@ class HtmlProvider:
         detail = {"extractor": "fetch_page"}
         if videos:
             detail["videos"] = videos
+        if audio:
+            detail["audio"] = audio
         return ExtractionResult(
             status="success",
             kind="html",
