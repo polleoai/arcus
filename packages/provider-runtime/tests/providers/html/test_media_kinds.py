@@ -127,8 +127,15 @@ def test_audio_kind_from_the_extension(src, kind):
      "https://podcasts.apple.com/us/podcast/the-show/id1234567890?i=1000123456789"),
     ("https://w.soundcloud.com/player/?url=https%3A//soundcloud.com/artist-name/track-name&color=%23ff5500",
      "https://soundcloud.com/artist-name/track-name"),
+    # An API track URL is no page to open: the player itself, reduced to that track.
     ("https://w.soundcloud.com/player/?url=https%3A%2F%2Fapi.soundcloud.com%2Ftracks%2F123456789&auto_play=false",
-     "https://api.soundcloud.com/tracks/123456789"),
+     "https://w.soundcloud.com/player/?url=https%3A%2F%2Fapi.soundcloud.com%2Ftracks%2F123456789"),
+    ("https://open.spotify.com/embed?uri=spotify:episode:4rOoJ6Egrf8K2IrywzwOMk",
+     "https://open.spotify.com/episode/4rOoJ6Egrf8K2IrywzwOMk"),
+    ("https://embed.podcasts.apple.com/US/podcast/the-show/id1234567890",
+     "https://podcasts.apple.com/us/podcast/the-show/id1234567890"),
+    ("https://embed.podcasts.apple.com/us/podcast/%2F%2Fevil.test/id1234567890",
+     "https://podcasts.apple.com/us/podcast/id1234567890"),
 ])
 def test_podcast_and_music_players_are_audio(src, url):
     md, v, a = _convert(_page(f'<iframe src="{src}" title="Listen"></iframe>'))
