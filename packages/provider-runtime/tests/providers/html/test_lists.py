@@ -136,6 +136,26 @@ def test_depth_is_capped():
     assert max(len(ln) - len(ln.lstrip()) for ln in lines) <= 2 * 9, md
 
 
+@needs_node
+def test_a_child_list_not_starting_at_1_gets_a_blank_line():
+    # CommonMark: only a list starting at 1 can interrupt a paragraph.
+    md = _md(_page('<ul><li>Steps<ol start="3"><li>three</li><li>four</li></ol></li></ul>'))
+    assert "- Steps\n\n  3. three\n  4. four" in md, md
+
+
+@needs_node
+def test_a_child_item_starting_with_code_does_not_underline_the_parent():
+    md = _md(_page("<ul><li>a<ul><li><pre><code>x\ny</code></pre></li></ul></li></ul>"))
+    assert "- a\n\n  -\n    ```\n    x\n    y\n    ```" in md, md
+
+
+@needs_node
+def test_text_between_items_and_items_outside_a_list():
+    md = _md(_page("<ul><li>a</li>between<li>b</li></ul><li>orphan</li><li>two</li><p>after</p>"))
+    assert "- a\n\n  between\n- b" in md, md
+    assert "- orphan\n- two\n\nafter" in md, md
+
+
 # ── linear time (#22) on hostile lists ──────────────────────────────────────
 
 BUDGET_S = 1.0
@@ -205,6 +225,37 @@ def test_fallback_keeps_nesting_and_numbers():
     assert "- one\n  - a\n\n  tail\n- two\n\nafter the list" in md, md
 
 
+def test_fallback_list_tokens_convert_in_linear_time():
+    # A long run of spaces (a <pre> of blanks) must not make the token pass quadratic.
+    item = chr(0xE012) + "ab12-0--" + chr(0xE013)
+    end = chr(0xE014) + "ab12-0" + chr(0xE015)
+    s = " " * 200000 + "x\n" + item + "y" + " " * 200000 + "\n" + end + " " * 200000 + "z"
+    before = resource.getrusage(resource.RUSAGE_SELF)
+    out = fp._put_lists(s, "ab12")
+    after = resource.getrusage(resource.RUSAGE_SELF)
+    assert out.endswith("x\n- y\n\nz")
+    assert (after.ru_utime + after.ru_stime) - (before.ru_utime + before.ru_stime) < BUDGET_S
+
+
+@needs_chromium
+def test_fallback_nesting_edge_cases():
+    from playwright.sync_api import sync_playwright
+
+    html = ("<html><body><article><h1>Heading</h1>" + FILLER
+            + '<ul><li>Steps<ol start="3"><li>three</li><li>four</li></ol></li></ul>'
+            + "<ul><li><ul><li>c</li></ul>p</li><li>x</li></ul>" + FILLER + "</article></body></html>")
+    with sync_playwright() as p:
+        b = p.chromium.launch(headless=True)
+        try:
+            pg = b.new_page()
+            pg.set_content(html)
+            md = fp._fallback_markdown(pg, BASE)
+        finally:
+            b.close()
+    assert "- Steps\n\n  3. three\n  4. four" in md, md
+    assert "- - c\n\n  p\n- x" in md, md
+
+
 # ── reveal.js slide decks ───────────────────────────────────────────────────
 
 REVERSED = '<ol reversed><li>x</li><li value="7">y</li><li>z</li></ol>'
@@ -220,6 +271,21 @@ def test_slide_deck_keeps_nesting_and_numbers():
     assert len(slides) == 3
     assert slides[1] == "Two\n\n" + MIXED_MD + "\n\n" + NESTED_MD, slides[1]
     assert slides[2] == "Three\n\n- flat\n- list\n\n3. x\n7. y\n6. z", slides[2]
+
+
+def _deck(slide: str) -> str:
+    return ('<div class="reveal"><div class="slides"><section><p>one</p></section><section>'
+            + slide + "</section><section><p>t</p></section></div></div>")
+
+
+@pytest.mark.parametrize("slide,text", [
+    ("<ul><li>a<ul><li>b</li></ul>c</li><li>e</li></ul>", "- a\n  - b\n\n  c\n- e"),
+    ("<ul><li><ul><li>c</li></ul>p</li></ul>", "- - c\n\n  p"),
+    ('<ul><li>Steps<ol start="3"><li>three</li><li>four</li></ol></li></ul>', "- Steps\n\n  3. three\n  4. four"),
+    ("<ol><li>a<ol reversed><li>x</li><li>y</li></ol></li></ol>", "1. a\n\n   2. x\n   1. y"),
+])
+def test_slide_deck_nesting_edge_cases(slide, text):
+    assert sd.parse_slides(_deck(slide))[1] == text
 
 
 # ── EPUB without pandoc ─────────────────────────────────────────────────────
