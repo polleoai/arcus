@@ -77,6 +77,8 @@ class _DeckParser(HTMLParser):
         # Open lists (#31), innermost last; `over` counts lists past the depth cap.
         self._lists: list[dict] = []
         self._lists_over = 0
+        self._last_li: tuple[list[str], int] | None = None   # the last item marker emitted
+        self._resume: str | None = None   # indent for text after a child list
 
     def _emit(self, s: str) -> tuple[list[str], int]:
         """Text goes to the open table cell, caption or stray text, else the slide.
@@ -121,20 +123,32 @@ class _DeckParser(HTMLParser):
                         target[i] = lead + f"{max(n, 0)}. "
                         n -= 1
                 # A blank line after a list (#26): text right after it would
-                # otherwise be a lazy continuation of its last item.
+                # otherwise be a lazy continuation of its last item. After a
+                # child list, text that follows is its parent item's, indented.
                 self._emit("\n" if self._lists else "\n\n")
+                if self._lists:
+                    self._resume = _INDENT * sum(o["width"] for o in self._lists)
+            self._last_li = None
             return True
         if tag != "li":
             return False
         if end:
             return True
+        self._resume = None
         lst = self._lists[-1] if self._lists else None
         target = self._target()
+        # An item holding only a list: the child's first item on the parent's line
+        # ("- - a"); a bare "-" on its own line would underline the text above.
+        same_line = (lst is not None and lst["items"] == 0 and len(self._lists) > 1
+                     and self._last_li is not None and self._last_li[0] is target
+                     and self._last_li[1] == len(target) - 1)
         # A new line per item; the first item of a top-level list keeps the
         # blank line it always had before it.
         at_line_start = bool(target) and target[-1].endswith("\n") and (
             len(self._lists) > 1 or (lst is not None and lst["items"] > 0))
         lead = ("" if at_line_start else "\n") + _INDENT * sum(o["width"] for o in self._lists[:-1])
+        if same_line:
+            lead = ""
         if lst is None or not lst["ordered"]:
             marker = "-"
         else:
@@ -143,7 +157,13 @@ class _DeckParser(HTMLParser):
                 lst["n"] = value
             marker = f"{max(min(lst['n'], _LIST_MAX_NUMBER), 0)}."
             lst["n"] += -1 if lst["reversed"] else 1
+            # A child list can interrupt its parent's text only if it starts at 1
+            # (CommonMark); otherwise a blank line goes before it.
+            if (not same_line and len(self._lists) > 1 and lst["items"] == 0
+                    and (marker != "1." or (lst["reversed"] and not lst["counted"]))):
+                lead = "\n" + lead
         target, i = self._emit(lead + marker + " ")
+        self._last_li = (target, i)
         if lst is not None:
             lst["items"] += 1
             lst["width"] = len(marker) + 1
@@ -265,7 +285,13 @@ class _DeckParser(HTMLParser):
         if self._skip or self._section_depth == 0:
             return
         # Already decoded (convert_charrefs); page text stays text (#23).
-        self._emit(escape_md_text(data.replace(_INDENT, "")))
+        data = data.replace(_INDENT, "")
+        if data.strip():
+            self._last_li = None
+            if self._resume is not None:
+                self._emit("\n" + self._resume)
+                self._resume = None
+        self._emit(escape_md_text(data))
 
 
 def _clean(text: str) -> str:

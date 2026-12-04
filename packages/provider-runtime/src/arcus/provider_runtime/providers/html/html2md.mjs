@@ -828,7 +828,8 @@ const isBlockRef = (s, code) => {
 // put back (listCode); a child list follows its parent's text with no blank line.
 function itemLines(html, code, listCode) {
   html = html.replace(CODE_REF_RE, (m, k) => {
-    if (!(code[Number(k)] || '').includes('\n')) return m;
+    // A child list's code is placed already (listCode); inline code stays inline.
+    if (listCode.has(Number(k)) || !(code[Number(k)] || '').includes('\n')) return m;
     listCode.add(Number(k));
     return '\n\n' + m + '\n\n';
   });
@@ -874,10 +875,16 @@ function convertLists(text, code, listCode) {
   const put = (s) => {
     const l = stack[stack.length - 1];
     if (!l) { out.push(s); return; }
+    if (l.implicit && !l.item && s.trim()) {   // text after <li>s outside a list ends them
+      close();
+      put(s);
+      return;
+    }
+    // Text between items (no <li> open) is a paragraph of the item before it.
     const it = l.item || (s.trim() && l.items[l.items.length - 1]);
     if (it) {
       if (!it.nested && stripTags(s).trim()) it.hasText = true;
-      it.html += s;
+      it.html += l.item ? s : '\n\n' + s;
     } else l.lead += s;
   };
   const newList = (ordered, attrs, implicit) => ({
@@ -889,7 +896,12 @@ function convertLists(text, code, listCode) {
     const md = renderList(l, code, listCode);
     const parent = stack[stack.length - 1];
     const it = parent && (parent.item || parent.items[parent.items.length - 1]);
-    if (it) { if (md) { it.html += '\n' + NEST_MARK + md + '\n\n'; it.nested += 1; } }
+    // A child list follows its parent's text directly, unless it couldn't
+    // interrupt a paragraph there (CommonMark): an ordered list not starting at
+    // 1, or an empty first item (a bare "-" would underline the text above).
+    const first = md.slice(0, (md + '\n').indexOf('\n'));
+    const blank = first === '-' || /^\d+\.$/.test(first) || (/^\d+\. /.test(first) && !first.startsWith('1. '));
+    if (it) { if (md) { it.html += (blank ? '\n\n' : '\n' + NEST_MARK) + md + '\n\n'; it.nested += 1; } }
     else put('\n\n' + md + '\n\n');
   };
   LIST_TAG_RE.lastIndex = 0;
@@ -909,8 +921,7 @@ function convertLists(text, code, listCode) {
       continue;
     }
     if (slash) {
-      if (l && l.implicit && l.over === 0) close();
-      else if (l) l.item = null;
+      if (l) l.item = null;
       continue;
     }
     let cur = l;

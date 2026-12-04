@@ -1545,6 +1545,7 @@ _MARK_LISTS_JS = """(nonce) => {
     const ordered = list.tagName === 'OL';
     const reversed = ordered && list.reversed;
     let marked = false;
+    let first = true;
     let num = ordered && list.hasAttribute('start') ? list.start : (reversed ? items.length : 1);
     for (const li of items) {
       if (ordered && li.hasAttribute('value')) num = li.value;
@@ -1559,7 +1560,10 @@ _MARK_LISTS_JS = """(nonce) => {
       depthOf.set(li, capped ? depth - 1 : depth);
       const at = capped ? atOf.get(parent) || 0 : base;
       atOf.set(li, at);
-      li.insertBefore(document.createTextNode('\\ue012' + nonce + '-' + at + '-' + marker + '\\ue013'), li.firstChild);
+      // A child list not starting at 1 needs a blank line before it (CommonMark).
+      const blank = first && depth > 0 && ordered && marker !== '1.' ? '-b' : '';
+      first = false;
+      li.insertBefore(document.createTextNode('\\ue012' + nonce + '-' + at + '-' + marker + blank + '\\ue013'), li.firstChild);
       n += 1;
       marked = true;
     }
@@ -1598,19 +1602,39 @@ def _put_tables(md, tables, nonce):
 
 def _put_lists(md, nonce):
     """Each list token in the escaped fallback text -> the item's indent and
-    marker (#31); the item's text follows on the same line."""
-    def one(m):
-        marker = m.group(2)
-        return " " * int(m.group(1)) + ("- " if marker == "-" else marker + " ")
-
+    marker (#31); the item's text follows on the same line. One pass over the
+    tokens; the whitespace around each is trimmed with str.strip (linear)."""
     n = re.escape(nonce)
-    start = "\ue012" + n + r"-\d{1,6}-(?:-|\d{1,9}\.)\ue013"
-    end = r"\s*\ue014" + n + r"-(\d{1,6})\ue015\s*"
-    # A list's end: a new line when an item or another list's end follows,
-    # else a blank line, the text after it indented as the item it is in.
-    md = re.sub(end + r"(?=[ \t]*(?:" + start + "|\ue014" + n + "))", "\n", md)
-    md = re.sub(end, lambda m: "\n\n" + " " * int(m.group(1)), md).rstrip()
-    return re.sub(r"[ \t]*\ue012" + re.escape(nonce) + r"-(\d{1,6})-(-|\d{1,9}\.)\ue013\s*", one, md)
+    tok = re.compile("\ue012" + n + r"-(\d{1,6})-(-|\d{1,9}\.)(-b)?\ue013|\ue014" + n + r"-(\d{1,6})\ue015")
+    ms = list(tok.finditer(md))
+    if not ms:
+        return md
+    chunks = [md[:ms[0].start()]] + [md[a.end():b.start()] for a, b in zip(ms, ms[1:])] + [md[ms[-1].end():]]
+    out = [chunks[0]]
+    prev_item = False   # the token before was an item's, with only whitespace since
+    for i, m in enumerate(ms):
+        after = chunks[i + 1].lstrip()
+        if m.group(2) is not None:
+            marker = m.group(2) + " "
+            if prev_item:
+                # An item holding only a list: "- - a" (a bare "-" line would
+                # underline the text above it).
+                out[-1] = ""
+                out.append(marker)
+            else:
+                # A child list not starting at 1 can't interrupt its parent's
+                # text (CommonMark): a blank line before it (-b).
+                out[-1] = out[-1].rstrip() + "\n\n" if m.group(3) else out[-1].rstrip(" \t")
+                out.append(" " * int(m.group(1)) + marker)
+            prev_item = not after
+        else:
+            # A list's end: a new line when another token follows, else a blank
+            # line, the text after it indented as the item it is in.
+            out[-1] = out[-1].rstrip()
+            out.append("\n" if i + 1 < len(ms) and not after else "\n\n" + " " * int(m.group(4)))
+            prev_item = False
+        out.append(after)
+    return re.sub(r"\n{3,}", "\n\n", "".join(out)).rstrip()
 
 def _pick_main_text(page, tables=None, nonce=""):
     """Text of the page's content root, or None when the page has < 100 chars.
