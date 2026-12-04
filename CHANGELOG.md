@@ -6,6 +6,18 @@ semver (no leading `v`) to match the release-tag convention.
 
 ## [Unreleased]
 
+### Fixed
+- **Tables on web pages keep their rows and columns.** A table used to come
+  out as its cells run together ("NameScoreA1B2"): the data was in the capture
+  but unreadable. A data table is now a Markdown pipe table: the header is the
+  table's header row (else its first row), a cell stays on one line with its
+  links and emphasis, a pipe in a cell is escaped, and a merged cell leaves
+  blank cells beside or below it. A caption is a paragraph before the table.
+  Tables used only for layout (one column, a table inside a table, a code
+  block in a cell, an icon beside a notice) become ordinary paragraphs. This
+  holds in the plain-text fallback, in reveal.js slide decks and for EPUB
+  books read without pandoc, which now also keep their headings and lists.
+
 ## [0.12.0] — 2026-12-03
 
 Videos embedded in web pages now show up in the capture, and sheet names and

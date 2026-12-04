@@ -36,6 +36,7 @@ import contextvars
 import os
 import posixpath
 import re
+import shutil
 import zipfile
 import subprocess
 import urllib.parse
@@ -917,11 +918,28 @@ def _extract_pptx(filepath):
             'tier': tier, 'units': units, 'unit_key': 'slide'}
 
 
+_HTML2MD = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'html', 'html2md.mjs')
+
+
+def _html_to_markdown(html):
+    """html2md on a local HTML document (never fetches): markdown, or None when
+    node or the converter is missing or fails."""
+    if not shutil.which('node') or not os.path.isfile(_HTML2MD):
+        return None
+    try:
+        r = subprocess.run(['node', _HTML2MD], input=html, capture_output=True,
+                           text=True, timeout=120)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return r.stdout.strip() if r.returncode == 0 else None
+
+
 def _extract_epub(filepath):
     """EPUB: pandoc handles spine order, chapter headings, and inline
     formatting correctly — much better than our tag-stripping fallback.
     The fallback walks .xhtml/.html files in name order (close-enough
-    reading order) and strips HTML tags via regex.
+    reading order) and converts each with html2md (headings, lists and tables
+    kept, #30), or strips its tags when node is missing.
 
     EPUB chapter files aren't a stable, user-meaningful locator unit, so
     units=[]/unit_key=None — but `tier` is recorded for the structured
@@ -943,9 +961,12 @@ def _extract_epub(filepath):
                     raw = zf.read(entry).decode('utf-8', errors='replace')
                 except (OSError, KeyError):
                     continue
-                stripped = re.sub(r'<[^>]+>', ' ', raw)
-                stripped = re.sub(r'\s+', ' ', stripped).strip()
-                chunks.append(stripped)
+                md = _html_to_markdown(raw)
+                if md is None:
+                    md = re.sub(r'<[^>]+>', ' ', raw)
+                    md = re.sub(r'\s+', ' ', md).strip()
+                if md:
+                    chunks.append(md)
     except (zipfile.BadZipFile, OSError):
         chunks = []
     text = '\n\n'.join(chunks)

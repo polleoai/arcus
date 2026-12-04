@@ -547,7 +547,7 @@ function placeVideos(text, vids, data, list) {
 function htmlToMarkdown(html, baseUrl, videos = []) {
   // Embedded videos (#29): a page can't forge a placeholder; the page data is
   // read before anything (scripts included) is stripped.
-  html = html.replace(VIDEO_MARK_RE, '');
+  html = html.replace(VIDEO_MARK_RE, '').replace(HEADING_MARK_RE, '');
   const data = collectDataVideos(html);
   const vids = [];
 
@@ -579,7 +579,7 @@ function htmlToMarkdown(html, baseUrl, videos = []) {
 
   // Convert headings
   text = text.replace(/<h([1-6])(?![\w-])[^>]*>([\s\S]*?)<\/h\1\s*>/gi,
-    (_, n, c) => `\n${'#'.repeat(Number(n))} ${stripTags(c).trim()}\n`);
+    (_, n, c) => `\n${HEADING_MARK}${'#'.repeat(Number(n))} ${stripTags(c).trim()}\n`);
 
   // Convert links. Only http(s) targets (after resolving a relative href
   // against the page) become links; any other scheme (javascript:, file:,
@@ -625,6 +625,10 @@ function htmlToMarkdown(html, baseUrl, videos = []) {
   };
   text = text.replace(/<(strong|b)(?![\w-])[^>]*>([\s\S]*?)<\/\1\s*>/gi, emphasis('**'));
   text = text.replace(/<(em|i)(?![\w-])[^>]*>([\s\S]*?)<\/\1\s*>/gi, emphasis('*'));
+
+  // Tables (#30): after the inline rules, so a cell keeps its links and
+  // emphasis; before blocks, so a layout table's cells become blocks.
+  text = convertTables(text, code).replace(HEADING_MARK_RE, '');
 
   // Convert blockquotes. A blank line before and after (#26): text right
   // after a quote line would otherwise be a lazy continuation and join it.
@@ -755,6 +759,161 @@ const CODE_OPEN = String.fromCharCode(0xE000);
 const CODE_CLOSE = String.fromCharCode(0xE001);
 const CODE_MARK_RE = new RegExp(`[${CODE_OPEN}${CODE_CLOSE}]`, 'g');
 const CODE_REF_RE = new RegExp(`${CODE_OPEN}(\\d+)${CODE_CLOSE}`, 'g');
+
+// ── Tables (#30) ────────────────────────────────────────────────────────────
+//
+// A data table becomes a GFM pipe table: the header is the first row (a thead
+// or th row when the page has one), a cell's content is one line with its
+// pipes escaped, and a colspan/rowspan leaves blank cells. A <caption> and any
+// stray text are paragraphs before it. A layout table (fewer than two columns,
+// no row with two cells of text, a table inside it, a code block or video in a cell, or wider than
+// TABLE_MAX_COLS) becomes text blocks, one per cell, converted by the rules
+// after this one. One linear scan over the canonical tags: <td>/<th>/<tr>
+// close the open cell/row (server HTML leaves end tags implied, and
+// balanceMarkup nests them instead), and tables nested deeper than
+// TABLE_MAX_DEPTH are read as plain content, so nothing is copied more than
+// TABLE_MAX_DEPTH times.
+const TABLE_TAG_RE = /<(\/?)(table|caption|thead|tr|td|th)(?![\w-])([^>]*)>/gi;
+const TABLE_MAX_DEPTH = 8;
+const TABLE_MAX_COLS = 100;
+const TABLE_MAX_SPAN = 64;
+const CELL_BREAK_RE = /<\/?(?:br|p|div|li|ul|ol|dl|dt|dd|h[1-6]|blockquote|section|article|figure|figcaption|hr|tr|td|th|table|caption)(?![\w-])[^>]*>/gi;
+
+function spanValue(attrs, name, max) {
+  const v = attrValue(attrs, name);
+  const n = v === null ? 1 : parseInt(v, 10);
+  return Number.isFinite(n) && n >= 1 ? Math.min(n, max) : 1;
+}
+
+// Marks a heading the heading rule wrote, so a cell drops only those "#"s,
+// never a "#" of page text ("# of users"). Removed right after the tables.
+const HEADING_MARK = String.fromCharCode(0xE004);
+const HEADING_MARK_RE = new RegExp(HEADING_MARK, 'g');
+const CELL_HEADING_RE = new RegExp(`${HEADING_MARK}#{1,6}[ \\t]+`, 'g');
+
+// A cell's content as one table-safe line, or null when it can't be one (a
+// code block or a video). Inline code holding a pipe is listed in `pipes`:
+// it is escaped only once the table is known to be a GFM table.
+function cellLine(html, code, pipes) {
+  if (VIDEO_TOKEN_TEST_RE.test(html)) return null;
+  let blockCode = false;
+  html.replace(CODE_REF_RE, (_m, k) => {
+    const c = code[Number(k)];
+    if (c && c.includes('\n')) blockCode = true;
+    else if (c && c.includes('|')) pipes.push(Number(k));
+    return '';
+  });
+  if (blockCode) return null;
+  return stripTags(html.replace(CELL_BREAK_RE, ' '))
+    .replace(CELL_HEADING_RE, '')   // a heading inside a cell is its text
+    .replace(/\s+/g, ' ').trim()
+    .replace(/\|/g, '\\|');
+}
+
+function renderTable(t, code) {
+  const before = [t.caption, t.stray].map((s) => stripTags(s.replace(CELL_BREAK_RE, ' ')).replace(/\s+/g, ' ').trim())
+    .filter(Boolean);
+  const layout = () => '\n\n' + before.join('\n\n') + '\n\n'
+    + t.rows.flatMap((r) => r.cells.map((c) => c.html)).join('\n\n') + '\n\n';
+  if (t.layout) return layout();
+  // Grid: rowspan pending per column; spans leave blank cells.
+  const rows = t.rows.filter((r) => r.cells.length);
+  const grid = [];
+  const pipes = [];
+  let pending = [];
+  for (let r = 0; r < rows.length; r++) {
+    const line = [];
+    for (let c = 0; c < pending.length; c++) {
+      if (pending[c] > 0) line[c] = '';
+    }
+    let c = 0;
+    for (const cell of rows[r].cells) {
+      while (line[c] !== undefined) c++;
+      const text = cellLine(cell.html, code, pipes);
+      if (text === null) return layout();
+      const cs = cell.colspan;
+      if (c + cs > TABLE_MAX_COLS) return layout();
+      const rs = Math.min(cell.rowspan, rows.length - r);
+      for (let k = 0; k < cs; k++) {
+        line[c + k] = k === 0 ? text : '';
+        if (rs > 1) pending[c + k] = rs;   // decremented below, with this row
+      }
+      c += cs;
+    }
+    for (let k = 0; k < line.length; k++) if (line[k] === undefined) line[k] = '';
+    for (let k = 0; k < pending.length; k++) if (pending[k] > 0) pending[k] -= 1;
+    grid.push(line);
+  }
+  while (grid.length && !grid[grid.length - 1].some(Boolean)) grid.pop();
+  let ncols = grid.reduce((n, l) => Math.max(n, l.length), 0);
+  while (ncols > 0 && grid.every((l) => !l[ncols - 1])) ncols--;
+  if (!grid.length || ncols === 0) return before.length ? '\n\n' + before.join('\n\n') + '\n\n' : '\n\n';
+  // One column, or no row with two cells of text (an icon beside a notice): layout.
+  if (ncols < 2 || !grid.some((l) => l.filter(Boolean).length > 1)) return layout();
+  for (const k of pipes) code[k] = code[k].replace(/\|/g, '\\|');
+  const row = (l) => '| ' + Array.from({ length: ncols }, (_, k) => l[k] || '').join(' | ') + ' |';
+  const lines = [row(grid[0]), '| ' + Array(ncols).fill('---').join(' | ') + ' |', ...grid.slice(1).map(row)];
+  return '\n\n' + [...before, lines.join('\n')].join('\n\n') + '\n\n';
+}
+
+function convertTables(text, code) {
+  if (!/<table(?![\w-])/i.test(text)) return text;
+  const out = [];
+  const stack = [];
+  let pos = 0;
+  // Where text inside the innermost table goes: its open cell, its caption,
+  // or its stray text.
+  const sink = (s) => {
+    const t = stack[stack.length - 1];
+    if (t.cell) t.cell.html += s;
+    else if (t.inCaption) t.caption += s;
+    else t.stray += s;
+  };
+  const put = (s) => { if (stack.length) sink(s); else out.push(s); };
+  const closeCell = (t) => { t.cell = null; };
+  const closeRow = (t) => { closeCell(t); t.row = null; };
+  TABLE_TAG_RE.lastIndex = 0;
+  let m;
+  while ((m = TABLE_TAG_RE.exec(text)) !== null) {
+    const [tag, slash, rawName, attrs] = m;
+    const name = rawName.toLowerCase();
+    if (m.index > pos) put(text.slice(pos, m.index));
+    pos = m.index + tag.length;
+    const t = stack[stack.length - 1];
+    if (name === 'table') {
+      if (!slash) {
+        if (stack.length >= TABLE_MAX_DEPTH) { t.layout = true; t.depth += 1; continue; }
+        if (t) t.layout = true;
+        stack.push({ rows: [], row: null, cell: null, caption: '', stray: '', inCaption: false,
+          head: false, layout: false, depth: 0 });
+      } else if (t && t.depth > 0) {
+        t.depth -= 1;   // the end of a table read as content
+      } else if (t) {
+        stack.pop();
+        put(renderTable(t, code));
+      }
+      continue;
+    }
+    if (!t) { out.push(tag); continue; }   // a table part outside any table
+    if (name === 'caption') { closeRow(t); t.inCaption = !slash; continue; }
+    if (name === 'thead') { closeRow(t); t.head = !slash; continue; }
+    if (name === 'tr') {
+      closeRow(t);
+      if (!slash) { t.row = { cells: [] }; t.rows.push(t.row); }
+      continue;
+    }
+    // td / th
+    if (slash) { closeCell(t); continue; }
+    t.inCaption = false;
+    if (!t.row) { t.row = { cells: [] }; t.rows.push(t.row); }
+    t.cell = { html: '', colspan: spanValue(attrs, 'colspan', TABLE_MAX_SPAN),
+      rowspan: spanValue(attrs, 'rowspan', Number.MAX_SAFE_INTEGER) };
+    t.row.cells.push(t.cell);
+  }
+  if (pos < text.length) put(text.slice(pos));
+  while (stack.length) { const t = stack.pop(); put(renderTable(t, code)); }
+  return out.join('');
+}
 const ENTITY_START_RE = /&(?=(?:#\d+|#x[0-9a-f]+|amp|lt|gt|quot|apos|nbsp);)/gi;
 // RCDATA elements hold text, never markup; RAWTEXT ones are not page text.
 const RCDATA_TAGS = new Set(['textarea', 'title']);

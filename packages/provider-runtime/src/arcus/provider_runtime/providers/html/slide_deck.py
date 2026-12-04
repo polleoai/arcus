@@ -39,6 +39,8 @@ from arcus.provider_runtime.providers._shared.markdown_text import break_field_s
 from dataclasses import dataclass
 from html.parser import HTMLParser
 
+from .._shared.html_table import span, table_blocks
+
 _REVEAL_ROOT_RE = re.compile(r'class\s*=\s*["\'][^"\']*\breveal\b', re.IGNORECASE)
 _SECTION_OPEN_RE = re.compile(r"<section\b", re.IGNORECASE)
 _TITLE_RE = re.compile(r"<title\b[^>]*>(.*?)</title>", re.IGNORECASE | re.DOTALL)
@@ -60,6 +62,82 @@ class _DeckParser(HTMLParser):
         self._has_child: list[bool] = []
         self._buf: list[str] = []          # text buffer for the innermost section
         self._skip = 0                     # >0 while inside script/style/aside
+        # Open tables (#30), innermost last: rows of cells, caption and stray text.
+        self._tables: list[dict] = []
+
+    def _emit(self, s: str) -> None:
+        """Text goes to the open table cell, caption or stray text, else the slide."""
+        if not self._tables:
+            self._buf.append(s)
+            return
+        t = self._tables[-1]
+        if t["cell"] is not None:
+            t["cell"].append(s)
+        elif t["in_caption"]:
+            t["caption"].append(s)
+        else:
+            t["stray"].append(s)
+
+    def _close_cell(self, t: dict) -> None:
+        if t["cell"] is not None:
+            text = "".join(t["cell"])
+            t["row"][-1].update(text=text, block=_clean(text))
+            t["cell"] = None
+
+    def _close_table(self) -> None:
+        t = self._tables.pop()
+        self._close_cell(t)
+        before = [_clean("".join(t["caption"])), _clean("".join(t["stray"]))]
+        rows = t["rows"]
+        if t["layout"]:
+            md = "\n\n".join(b for b in before + [c["block"] for r in rows for c in r] if b)
+        else:
+            md = table_blocks(rows, before)
+        self._emit("\n\n" + md + "\n\n")
+
+    def _table_tag(self, tag: str, attrs, end: bool) -> bool:
+        """Table structure (#30); True when the tag was a table part."""
+        if tag == "table":
+            if not end:
+                if self._tables:
+                    self._tables[-1]["layout"] = True
+                if len(self._tables) >= 8:
+                    self._tables[-1]["depth"] += 1
+                    return True
+                self._tables.append({"rows": [], "row": None, "cell": None, "caption": [],
+                                     "in_caption": False, "stray": [], "layout": False, "depth": 0})
+            elif self._tables and self._tables[-1]["depth"]:
+                self._tables[-1]["depth"] -= 1
+            elif self._tables:
+                self._close_table()
+            return True
+        if not self._tables or tag not in ("tr", "td", "th", "caption", "thead", "tbody", "tfoot"):
+            return False
+        t = self._tables[-1]
+        if tag in ("thead", "tbody", "tfoot"):
+            return True
+        if tag == "caption":
+            self._close_cell(t)
+            t["in_caption"] = not end
+            return True
+        self._close_cell(t)
+        if tag == "tr":
+            t["row"] = None
+            if not end:
+                t["row"] = []
+                t["rows"].append(t["row"])
+            return True
+        if end:
+            return True
+        t["in_caption"] = False
+        if t["row"] is None:
+            t["row"] = []
+            t["rows"].append(t["row"])
+        a = dict(attrs or [])
+        t["row"].append({"text": "", "block": "", "colspan": span(a.get("colspan")),
+                         "rowspan": span(a.get("rowspan"), 1 << 30)})
+        t["cell"] = []
+        return True
 
     def handle_starttag(self, tag, attrs):
         tag = tag.lower()
@@ -79,10 +157,12 @@ class _DeckParser(HTMLParser):
             return
         if self._skip or self._section_depth == 0:
             return
+        if self._table_tag(tag, attrs, False):
+            return
         if tag == "li":
-            self._buf.append("\n- ")
+            self._emit("\n- ")
         elif tag == "br":
-            self._buf.append("\n")
+            self._emit("\n")
 
     def handle_endtag(self, tag):
         tag = tag.lower()
@@ -92,6 +172,8 @@ class _DeckParser(HTMLParser):
         if tag == "section":
             if self._section_depth == 0:
                 return
+            while self._tables:
+                self._close_table()
             is_leaf = not self._has_child[-1]
             if is_leaf:
                 text = _clean("".join(self._buf))
@@ -103,18 +185,20 @@ class _DeckParser(HTMLParser):
             return
         if self._skip or self._section_depth == 0:
             return
+        if self._table_tag(tag, None, True):
+            return
         if tag in ("ul", "ol"):
             # A blank line (#26): text right after the list would otherwise
             # be a lazy continuation of its last item.
-            self._buf.append("\n\n")
+            self._emit("\n\n")
         elif tag in _LINEBREAK_END:
-            self._buf.append("\n")
+            self._emit("\n")
 
     def handle_data(self, data):
         if self._skip or self._section_depth == 0:
             return
         # Already decoded (convert_charrefs); page text stays text (#23).
-        self._buf.append(escape_md_text(data))
+        self._emit(escape_md_text(data))
 
 
 def _clean(text: str) -> str:
