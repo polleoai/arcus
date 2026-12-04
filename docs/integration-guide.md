@@ -240,11 +240,13 @@ payload["extractor_detail"].get("videos")
 # [{"url": "https://www.youtube.com/watch?v=…", "kind": "embed", "poster": "https://…",
 #   "title": "…", "caption": "…"}, ...]
 #  kind: hls | mp4 | webm (a video file or stream) | embed (YouTube, Vimeo, Loom,
-#  Wistia, Dailymotion, Twitch, TikTok: the canonical page URL)
+#  Wistia, Dailymotion, Twitch, TikTok: the video's page, or for Wistia and
+#  TikTok, whose iframe doesn't name the page, the player URL)
 payload["extractor_detail"].get("audio")
 # [{"url": "https://ex.test/ep1.mp3", "kind": "mp3", "poster": None, "title": "…", "caption": ""}, ...]
 #  kind: mp3 | m4a | aac | ogg | opus | wav | flac | webm | audio (an audio file) |
-#  embed (Spotify, Apple Podcasts, SoundCloud: the canonical page URL)
+#  embed (Spotify, Apple Podcasts, SoundCloud: the page, or the player URL when
+#  the embed names no page)
 ```
 
 Each key is present only when the page has such media. Nothing is fetched:

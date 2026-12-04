@@ -304,6 +304,9 @@ function iframeMedia(src) {
   if ((m = /^https:\/\/open\.spotify\.com\/(?:embed|embed-podcast)\/(track|episode|show|album|playlist|artist)\/([A-Za-z0-9]{10,40})(?:[?#/]|$)/i.exec(src))) {
     return audio(`https://open.spotify.com/${m[1].toLowerCase()}/${m[2]}`);
   }
+  if ((m = /^https:\/\/open\.spotify\.com\/embed\/?\?(?:[^#]*&)?uri=spotify(?::|%3A)(track|episode|show|album|playlist|artist)(?::|%3A)([A-Za-z0-9]{10,40})(?:[&#]|$)/i.exec(src))) {
+    return audio(`https://open.spotify.com/${m[1].toLowerCase()}/${m[2]}`);
+  }
   let u;
   try { u = new URL(src); } catch { return null; }
   if (u.protocol !== 'https:') return null;
@@ -323,12 +326,17 @@ function iframeMedia(src) {
     return video(`https://clips.twitch.tv/${q('clip')}`);
   }
   if (host === 'embed.podcasts.apple.com'
-    && (m = /^\/([a-z]{2})\/podcast\/(?:([A-Za-z0-9%._-]{1,200})\/)?id(\d{1,15})\/?$/.exec(u.pathname))) {
+    && (m = /^\/([a-z]{2})\/podcast\/(?:([^/]{1,200})\/)?id(\d{1,15})\/?$/i.exec(u.pathname))) {
     const ep = /^\d{1,20}$/.test(q('i') || '') ? `?i=${q('i')}` : '';
-    return audio(`https://podcasts.apple.com/${m[1]}/podcast/${m[2] ? m[2] + '/' : ''}id${m[3]}${ep}`);
+    // The show's slug only when it is plain (it is optional in the URL).
+    const slug = m[2] && /^[A-Za-z0-9._-]+$/.test(m[2]) ? m[2] + '/' : '';
+    return audio(`https://podcasts.apple.com/${m[1].toLowerCase()}/podcast/${slug}id${m[3]}${ep}`);
   }
   if (host === 'w.soundcloud.com' && /^\/player\/?$/.test(u.pathname)
     && (m = /^https:\/\/((?:api\.)?soundcloud\.com\/[A-Za-z0-9_\/-]{1,300})(?:[?#]|$)/.exec(q('url') || ''))) {
+    // An API URL (SoundCloud's own embed code) is no page to open: the
+    // player, reduced to that one parameter, is.
+    if (m[1].startsWith('api.')) return audio(`https://w.soundcloud.com/player/?url=${encodeURIComponent('https://' + m[1])}`);
     return audio(`https://${m[1]}`);
   }
   return null;
