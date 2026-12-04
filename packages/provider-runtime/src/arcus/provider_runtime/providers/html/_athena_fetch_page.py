@@ -1527,6 +1527,48 @@ _MARK_TABLES_JS = """(nonce) => {
 }"""
 
 
+_MARK_LISTS_JS = """(nonce) => {
+  // Each rendered <li> starts with a token naming its indent and marker (#31):
+  // a child list is indented by its parent marker's width, an <ol> numbered
+  // (start, value and reversed honoured). Items that don't render on their own
+  // line (inline menus) and hidden ones get none.
+  const indentOf = new WeakMap();   // li -> indent of its content
+  const depthOf = new WeakMap();
+  const atOf = new WeakMap();       // li -> indent of its own marker
+  let n = 0;
+  for (const list of document.body.querySelectorAll('ul, ol')) {
+    if (!list.getClientRects().length) continue;
+    const parent = list.parentElement && list.parentElement.closest('li');
+    const base = parent && indentOf.has(parent) ? indentOf.get(parent) : 0;
+    const depth = parent && depthOf.has(parent) ? depthOf.get(parent) + 1 : 0;
+    const items = [...list.children].filter((c) => c.tagName === 'LI');
+    const ordered = list.tagName === 'OL';
+    const reversed = ordered && list.reversed;
+    let marked = false;
+    let num = ordered && list.hasAttribute('start') ? list.start : (reversed ? items.length : 1);
+    for (const li of items) {
+      if (ordered && li.hasAttribute('value')) num = li.value;
+      const marker = ordered ? Math.min(Math.max(num, 0), 999999999) + '.' : '-';
+      num += reversed ? -1 : 1;
+      if (!li.getClientRects().length) continue;
+      const d = getComputedStyle(li).display;
+      if (d !== 'list-item' && d !== 'block') continue;
+      // Past ten levels a list goes on at the tenth level's indent.
+      const capped = depth >= 10;
+      indentOf.set(li, capped ? base : base + marker.length + 1);
+      depthOf.set(li, capped ? depth - 1 : depth);
+      const at = capped ? atOf.get(parent) || 0 : base;
+      atOf.set(li, at);
+      li.insertBefore(document.createTextNode('\\ue012' + nonce + '-' + at + '-' + marker + '\\ue013'), li.firstChild);
+      n += 1;
+      marked = true;
+    }
+    // The list's end, so the text after it starts a new block (#26).
+    if (marked) list.after(document.createTextNode('\\ue014' + nonce + '-' + base + '\\ue015'));
+  }
+  return n;
+}"""
+
 def _put_tables(md, tables, nonce):
     """Each table token in the escaped fallback text -> its markdown (#30)."""
     if not tables:
@@ -1554,6 +1596,22 @@ def _put_tables(md, tables, nonce):
     return re.sub(r"\n{3,}", "\n\n", md).strip()
 
 
+def _put_lists(md, nonce):
+    """Each list token in the escaped fallback text -> the item's indent and
+    marker (#31); the item's text follows on the same line."""
+    def one(m):
+        marker = m.group(2)
+        return " " * int(m.group(1)) + ("- " if marker == "-" else marker + " ")
+
+    n = re.escape(nonce)
+    start = "\ue012" + n + r"-\d{1,6}-(?:-|\d{1,9}\.)\ue013"
+    end = r"\s*\ue014" + n + r"-(\d{1,6})\ue015\s*"
+    # A list's end: a new line when an item or another list's end follows,
+    # else a blank line, the text after it indented as the item it is in.
+    md = re.sub(end + r"(?=[ \t]*(?:" + start + "|\ue014" + n + "))", "\n", md)
+    md = re.sub(end, lambda m: "\n\n" + " " * int(m.group(1)), md).rstrip()
+    return re.sub(r"[ \t]*\ue012" + re.escape(nonce) + r"-(\d{1,6})-(-|\d{1,9}\.)\ue013\s*", one, md)
+
 def _pick_main_text(page, tables=None, nonce=""):
     """Text of the page's content root, or None when the page has < 100 chars.
     With a `tables` list, the page's tables are read into it and left as
@@ -1573,6 +1631,10 @@ def _pick_main_text(page, tables=None, nonce=""):
                 tables.extend(found)
         except Exception:
             pass  # tables read as text, as before
+        try:
+            page.evaluate(_MARK_LISTS_JS, nonce)
+        except Exception:
+            pass  # list items read as lines, as before
     body = page.inner_text("body") or ""
     body_len = len(body.strip())
     try:
@@ -1609,7 +1671,7 @@ def _fallback_markdown(page, base_url):
     text = _pick_main_text(page, tables, nonce)
     if not text:
         return None
-    md = _put_tables(_plain_text_to_markdown(text), tables, nonce)
+    md = _put_lists(_put_tables(_plain_text_to_markdown(text), tables, nonce), nonce)
     return PageText(_place_videos(md, videos), videos)
 
 

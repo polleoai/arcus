@@ -17,6 +17,14 @@ semver (no leading `v`) to match the release-tag convention.
   block in a cell, an icon beside a notice) become ordinary paragraphs. This
   holds in the plain-text fallback, in reveal.js slide decks and for EPUB
   books read without pandoc, which now also keep their headings and lists.
+- **Nested and numbered lists keep their structure.** A list inside a list
+  item used to merge with its parent ("- onea") and lose its depth, and a
+  numbered list came out as bullets. A child list is now indented under its
+  parent item, a numbered list keeps its numbers (including a list that starts
+  at another number, counts down, or sets an item's number), bullets and
+  numbers mix as on the page, and a code block inside an item stays inside it.
+  This holds in the plain-text fallback, in reveal.js slide decks and for EPUB
+  books read without pandoc.
 
 ## [0.12.0] — 2026-12-03
 

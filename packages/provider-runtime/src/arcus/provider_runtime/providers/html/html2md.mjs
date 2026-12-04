@@ -547,7 +547,7 @@ function placeVideos(text, vids, data, list) {
 function htmlToMarkdown(html, baseUrl, videos = []) {
   // Embedded videos (#29): a page can't forge a placeholder; the page data is
   // read before anything (scripts included) is stripped.
-  html = html.replace(VIDEO_MARK_RE, '').replace(HEADING_MARK_RE, '');
+  html = html.replace(VIDEO_MARK_RE, '').replace(HEADING_MARK_RE, '').replace(LIST_MARK_RE, '');
   const data = collectDataVideos(html);
   const vids = [];
 
@@ -629,6 +629,10 @@ function htmlToMarkdown(html, baseUrl, videos = []) {
   // Tables (#30): after the inline rules, so a cell keeps its links and
   // emphasis; before blocks, so a layout table's cells become blocks.
   text = convertTables(text, code).replace(HEADING_MARK_RE, '');
+  // Lists keep their nesting and numbers (#31); before quotes, so a list in a
+  // quote stays a list.
+  const listCode = new Set();
+  text = convertLists(text, code, listCode);
 
   // Convert blockquotes. A blank line before and after (#26): text right
   // after a quote line would otherwise be a lazy continuation and join it.
@@ -636,11 +640,8 @@ function htmlToMarkdown(html, baseUrl, videos = []) {
     return '\n\n' + stripTags(c).trim().split('\n').map(l => `> ${l.trim()}`).join('\n') + '\n\n';
   });
 
-  // Convert list items
-  text = text.replace(/<li(?![\w-])[^>]*>([\s\S]*?)<\/li\s*>/gi, (_, c) => `- ${stripTags(c).trim()}\n`);
-  // A list is its own block (#26): a blank line before and after, so the text
-  // after it doesn't join its last item.
-  text = text.replace(/<\/?(ul|ol)(?![\w-])[^>]*>/gi, '\n\n');
+  // List indentation, kept through the quote rule's line trims, is spaces now.
+  text = text.replace(INDENT_MARK_RE, ' ');
 
   // Convert paragraphs and divs to double newlines
   text = text.replace(/<\/p\s*>/gi, '\n\n');
@@ -664,7 +665,7 @@ function htmlToMarkdown(html, baseUrl, videos = []) {
   text = text.replace(/:(?=:)/g, ':\\');
 
   // Put the code back (see escapeMarkup).
-  text = restoreCode(text, code);
+  text = restoreCode(text, code, listCode);
 
   // Clean up whitespace
   text = text.replace(/\n{3,}/g, '\n\n');          // max 2 consecutive newlines
@@ -790,6 +791,137 @@ function spanValue(attrs, name, max) {
 const HEADING_MARK = String.fromCharCode(0xE004);
 const HEADING_MARK_RE = new RegExp(HEADING_MARK, 'g');
 const CELL_HEADING_RE = new RegExp(`${HEADING_MARK}#{1,6}[ \\t]+`, 'g');
+
+// ── Lists (#31) ─────────────────────────────────────────────────────────────
+//
+// One linear stack scan over <ul>/<ol>/<li>: a child list is indented under
+// its parent item by the parent marker's width ("- " 2, "10. " 4), an <ol> is
+// numbered (start, value and reversed honoured), and an <li> closes the open
+// item of its list (server HTML leaves </li> out). Indentation is written as
+// INDENT_MARK, so the line trims after this (blockquotes) keep it; it becomes
+// spaces once they are done. Page text holds no INDENT_MARK (removed on input).
+// Lists deeper than LIST_MAX_DEPTH continue at that depth.
+const INDENT_MARK = String.fromCharCode(0xE005);
+const INDENT_MARK_RE = new RegExp(INDENT_MARK, 'g');
+// Starts a child list's text inside its parent item: no blank line before it.
+const NEST_MARK = String.fromCharCode(0xE006);
+const LIST_MARK_RE = new RegExp('[' + INDENT_MARK + NEST_MARK + ']', 'g');
+const LIST_TAG_RE = /<(\/?)(ul|ol|li)(?![\w-])([^>]*)>/gi;
+const LIST_MAX_DEPTH = 10;
+const LIST_MAX_NUMBER = 999999999;   // CommonMark: at most nine digits
+const ITEM_LINE_RE = /<br(?![\w-])[^>]*>/gi;
+const ITEM_BLOCK_RE = /<\/?(?:p|div|h[1-6]|section|article|header|footer|figure|figcaption|blockquote|pre|dl|dt|dd|hr)(?![\w-])[^>]*>/gi;
+
+function listNumber(attrs, name) {
+  const v = attrValue(attrs, name);
+  if (v === null || !/^\s*[+-]?\d+\s*$/.test(v)) return null;
+  return Math.min(Math.max(parseInt(v, 10), 0), LIST_MAX_NUMBER);
+}
+
+const isBlockRef = (s, code) => {
+  const m = /^\D(\d+)\D$/.exec(s);
+  return Boolean(m && s[0] === CODE_OPEN && (code[Number(m[1])] || '').includes('\n'));
+};
+
+// An item's HTML -> its lines (trimmed; one blank line at most between blocks).
+// A code block gets a line of its own, indented with the item when the code is
+// put back (listCode); a child list follows its parent's text with no blank line.
+function itemLines(html, code, listCode) {
+  html = html.replace(CODE_REF_RE, (m, k) => {
+    if (!(code[Number(k)] || '').includes('\n')) return m;
+    listCode.add(Number(k));
+    return '\n\n' + m + '\n\n';
+  });
+  const lines = stripTags(html.replace(ITEM_LINE_RE, '\n').replace(ITEM_BLOCK_RE, '\n\n'))
+    .split('\n').map((l) => l.trim());
+  const out = [];
+  for (let l of lines) {
+    if (l.startsWith(NEST_MARK)) {
+      l = l.slice(1);
+      while (out.length && !out[out.length - 1]) out.pop();
+    }
+    if (!l && (!out.length || !out[out.length - 1])) continue;
+    out.push(l);
+  }
+  while (out.length && !out[out.length - 1]) out.pop();
+  return out;
+}
+
+function renderList(l, code, listCode) {
+  const lines = [];
+  const lead = stripTags(l.lead).replace(/\s+/g, ' ').trim();
+  if (lead) lines.push(lead, '');
+  const step = l.reversed ? -1 : 1;
+  let n = l.start !== null ? l.start : (l.reversed ? l.items.length : 1);
+  for (const it of l.items) {
+    if (it.value !== null) n = it.value;
+    const marker = l.ordered ? Math.min(Math.max(n, 0), LIST_MAX_NUMBER) + '.' : '-';
+    n += step;
+    const body = itemLines(it.html, code, listCode);
+    if (!body.length) continue;
+    const pad = INDENT_MARK.repeat(marker.length + 1);
+    const first = it.hasText && !isBlockRef(body[0], code) ? marker + ' ' + body.shift() : marker;
+    lines.push(first, ...body.map((s) => (s ? pad + s : '')));
+  }
+  return lines.join('\n');
+}
+
+function convertLists(text, code, listCode) {
+  if (!/<(?:ul|ol|li)(?![\w-])/i.test(text)) return text;
+  const out = [];
+  const stack = [];
+  let pos = 0;
+  const put = (s) => {
+    const l = stack[stack.length - 1];
+    if (!l) { out.push(s); return; }
+    const it = l.item || (s.trim() && l.items[l.items.length - 1]);
+    if (it) {
+      if (!it.nested && stripTags(s).trim()) it.hasText = true;
+      it.html += s;
+    } else l.lead += s;
+  };
+  const newList = (ordered, attrs, implicit) => ({
+    ordered, implicit, reversed: ordered && attrValue(attrs, 'reversed') !== null,
+    start: ordered ? listNumber(attrs, 'start') : null, items: [], item: null, lead: '', over: 0,
+  });
+  const close = () => {
+    const l = stack.pop();
+    const md = renderList(l, code, listCode);
+    const parent = stack[stack.length - 1];
+    const it = parent && (parent.item || parent.items[parent.items.length - 1]);
+    if (it) { if (md) { it.html += '\n' + NEST_MARK + md + '\n\n'; it.nested += 1; } }
+    else put('\n\n' + md + '\n\n');
+  };
+  LIST_TAG_RE.lastIndex = 0;
+  let m;
+  while ((m = LIST_TAG_RE.exec(text)) !== null) {
+    const [tag, slash, rawName, attrs] = m;
+    const name = rawName.toLowerCase();
+    if (m.index > pos) put(text.slice(pos, m.index));
+    pos = m.index + tag.length;
+    const l = stack[stack.length - 1];
+    if (name !== 'li') {
+      if (!slash) {
+        if (stack.length >= LIST_MAX_DEPTH) { l.over += 1; continue; }
+        stack.push(newList(name === 'ol', attrs, false));
+      } else if (l && l.over > 0) l.over -= 1;
+      else if (l && !l.implicit) close();
+      continue;
+    }
+    if (slash) {
+      if (l && l.implicit && l.over === 0) close();
+      else if (l) l.item = null;
+      continue;
+    }
+    let cur = l;
+    if (!cur) { cur = newList(false, '', true); stack.push(cur); }
+    cur.item = { html: '', value: cur.ordered ? listNumber(attrs, 'value') : null, hasText: false, nested: 0 };
+    cur.items.push(cur.item);
+  }
+  if (pos < text.length) put(text.slice(pos));
+  while (stack.length) close();
+  return out.join('');
+}
 
 // A cell's content as one table-safe line, or null when it can't be one (a
 // code block or a video). Inline code holding a pipe is listed in `pipes`:
@@ -1077,9 +1209,17 @@ function codeBlock(s) {
   return `\n\n${fence}\n${t}\n${fence}\n\n`;
 }
 
-function restoreCode(text, code) {
-  return text.replace(CODE_REF_RE, (_, k) => code[Number(k)] ?? '');
+// A code block inside a list item (listCode, #31) is indented with the item:
+// the spaces before it on its line.
+function restoreCode(text, code, listCode = new Set()) {
+  return text.replace(LIST_CODE_REF_RE, (_, pad = '', k) => {
+    const c = code[Number(k)] ?? '';
+    if (!pad || !listCode.has(Number(k))) return pad + c;
+    // The item already has blank lines around it (itemLines).
+    return c.replace(/^\n+|\n+$/g, '').split('\n').map((s) => (s ? pad + s : s)).join('\n');
+  });
 }
+const LIST_CODE_REF_RE = new RegExp(`(^ *)?${CODE_OPEN}(\\d+)${CODE_CLOSE}`, 'gm');
 
 // Rewrite html so the converters see only markup they can trust: each text
 // node decoded once and escaped (escapeText); each tag rebuilt with clean,
