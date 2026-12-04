@@ -256,3 +256,14 @@ def test_epub_fallback_keeps_a_table(tmp_path):
     with patch.object(fe, "_pandoc_to_markdown", return_value=""):
         out = fe._extract_epub(str(book))
     assert SCORES_MD in out["text"], out["text"]
+
+
+def test_epub_fallback_has_one_time_budget_for_the_book(tmp_path):
+    # A crafted EPUB can hold thousands of chapter files: once the book's
+    # html2md budget is spent, chapters are stripped of tags, no node is run.
+    book = _epub(tmp_path / "b.epub", "<html><body><p>Only chapter.</p>" + SCORES + "</body></html>")
+    with patch.object(fe, "_pandoc_to_markdown", return_value=""), \
+         patch.object(fe, "_EPUB_HTML2MD_BUDGET_S", 0), \
+         patch.object(fe.subprocess, "run", side_effect=AssertionError("node ran")):
+        out = fe._extract_epub(str(book))
+    assert out["text"] == "Only chapter. Name Score A 1 B 2", out["text"]

@@ -37,6 +37,7 @@ import os
 import posixpath
 import re
 import shutil
+import time
 import zipfile
 import subprocess
 import urllib.parse
@@ -921,14 +922,18 @@ def _extract_pptx(filepath):
 _HTML2MD = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'html', 'html2md.mjs')
 
 
-def _html_to_markdown(html):
-    """html2md on a local HTML document (never fetches): markdown, or None when
-    node or the converter is missing or fails."""
-    if not shutil.which('node') or not os.path.isfile(_HTML2MD):
+_EPUB_HTML2MD_BUDGET_S = 120
+
+
+def _html_to_markdown(html, budget_s):
+    """html2md on a local HTML document (never fetches) within budget_s
+    seconds: markdown, or None when node or the converter is missing, fails,
+    or the budget is spent."""
+    if budget_s <= 1 or not shutil.which('node') or not os.path.isfile(_HTML2MD):
         return None
     try:
         r = subprocess.run(['node', _HTML2MD], input=html, capture_output=True,
-                           text=True, timeout=120)
+                           text=True, timeout=budget_s)
     except (OSError, subprocess.SubprocessError):
         return None
     return r.stdout.strip() if r.returncode == 0 else None
@@ -956,12 +961,15 @@ def _extract_epub(filepath):
                 if (n.endswith('.xhtml') or n.endswith('.html')) and not n.startswith('META-INF/')
             )
             chunks = []
+            # One time budget for the whole book (a crafted EPUB can hold
+            # thousands of chapter files); past it, tags are stripped as before.
+            deadline = time.monotonic() + _EPUB_HTML2MD_BUDGET_S
             for entry in doc_entries:
                 try:
                     raw = zf.read(entry).decode('utf-8', errors='replace')
                 except (OSError, KeyError):
                     continue
-                md = _html_to_markdown(raw)
+                md = _html_to_markdown(raw, deadline - time.monotonic())
                 if md is None:
                     md = re.sub(r'<[^>]+>', ' ', raw)
                     md = re.sub(r'\s+', ' ', md).strip()
