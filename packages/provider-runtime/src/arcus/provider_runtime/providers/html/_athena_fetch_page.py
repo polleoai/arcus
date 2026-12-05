@@ -12,9 +12,11 @@ Exit codes:
 """
 
 import bisect
+import contextlib
 import re
 import secrets
 import sys
+import urllib.request
 
 from arcus.provider_runtime import fetch_policy, fetch_rules, url_guard
 from arcus.provider_runtime.providers._shared.html_table import table_blocks
@@ -212,6 +214,7 @@ def _run_guarded(fn, url, *args):
     or a proxy that stopped mid-fetch raises UrlRefusedError — even where
     the fetch code itself would have swallowed the failure.
     """
+    fetch_rules.refuse_in_text_only(url, "the browser")
     guard, override, upstream = url_guard._snapshot()
     # robots.txt up front (no browser for a disallowed page); the page's own
     # rate-limit turn is taken by the navigation route, when it is sent.
@@ -1560,7 +1563,80 @@ def _resolve_relative_urls_in_markdown(text, base_url):
 
 
 def fetch_page(url, deep=False):
+    if fetch_rules.text_only():
+        if deep:
+            fetch_rules.refuse_in_text_only(url, "deep capture (the browser)")
+        return _fetch_page_text_only(url)
     return _run_guarded(_fetch_page, url, deep)
+
+
+# Text-only mode (#39): the static HTML, read once over guarded urllib.
+TEXT_ONLY_MAX_BYTES = 5_000_000
+_TEXT_ONLY_MIN_CHARS = 200  # less article text than this: the page needs JavaScript
+_HTML_TYPES = ("text/html", "application/xhtml+xml")
+
+
+def _decode(raw, resp):
+    charset = resp.headers.get_content_charset()
+    if not charset:
+        m = re.search(rb'<meta[^>]{0,200}?charset=["\']?([A-Za-z0-9_.:-]{1,40})', raw[:4096], re.I)
+        charset = m.group(1).decode('ascii') if m else 'utf-8'
+    try:
+        return raw.decode(charset, 'replace')
+    except LookupError:
+        return raw.decode('utf-8', 'replace')
+
+
+def _visible_chars(md):
+    """Characters of prose in markdown: links and images reduced to their text."""
+    text = re.sub(r'!\[[^\]]*\]\([^)]*\)', ' ', md)
+    text = re.sub(r'\[([^\]]*)\]\([^)]*\)', r'\1', text)
+    return len(re.sub(r'[\s#>*_`|-]+', '', text))
+
+
+def _allow_any(_url):
+    return None
+
+
+def _fetch_page_text_only(url):
+    """No browser and no page JavaScript: one guarded urllib GET (agent,
+    upstream proxy, robots.txt and the rate limit apply), the static HTML
+    through html2md --base-url and the rendered path's cleanup. A response
+    that isn't a text page, or is too large, raises NotTextError; a page with
+    almost no text without its scripts raises NeedsJavaScriptError."""
+    url_guard._require_http(url)
+    req = urllib.request.Request(url, headers={
+        "Accept": "text/html,application/xhtml+xml;q=0.9,text/plain;q=0.5"})
+    # Only http(s), on every hop: without a caller guard, a pass-through one
+    # gives urllib's guarded path (which refuses file:, ftp:, data: and
+    # redirects to them).
+    scope = (url_guard.using_url_guard(_allow_any) if url_guard.get_url_guard() is None
+             else contextlib.nullcontext())
+    with scope, url_guard.urlopen(req, timeout=30) as resp:
+        final = resp.geturl() or url
+        url_guard._require_http(final)
+        header = (resp.headers.get("Content-Type") or "").split(";", 1)[0].strip().lower()
+        raw = resp.read(TEXT_ONLY_MAX_BYTES + 1)
+    if len(raw) > TEXT_ONLY_MAX_BYTES:
+        raise fetch_rules.NotTextError(url, f"larger than {TEXT_ONLY_MAX_BYTES} bytes")
+    if not header:  # no type: HTML only if it starts like HTML
+        head = raw[:1024].lstrip().lower()
+        header = "text/html" if head.startswith((b"<!doctype html", b"<html")) else ""
+    if header not in _HTML_TYPES and header != "text/plain":
+        raise fetch_rules.NotTextError(url, f"not a text page ({header or 'no type'})")
+    text = _decode(raw, resp)
+    if header == "text/plain":
+        if not text.strip():
+            raise fetch_rules.NotTextError(url, "empty text")
+        return PageText(_plain_text_to_markdown(text))  # escaped like any page text
+    converted = _html2md(text, final)
+    if converted is None:
+        raise fetch_rules.NotTextError(url, "the HTML could not be converted (html2md)")
+    md = _strip_spa_chrome(_resolve_relative_urls_in_markdown(converted[0], final))
+    if _visible_chars(md) < _TEXT_ONLY_MIN_CHARS:
+        raise fetch_rules.NeedsJavaScriptError(url)
+    return PageText(md, [v for v in converted[1] if v['md'] in md],
+                    [a for a in converted[2] if a['md'] in md])
 
 
 def _fetch_page(url, _session, deep=False):

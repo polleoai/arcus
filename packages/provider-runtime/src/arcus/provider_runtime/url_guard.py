@@ -566,6 +566,10 @@ def urlopen(req: urllib.request.Request | str, timeout: float | None = None) -> 
 def download(url: str, dest: str, timeout: float | None = None) -> None:
     """Guarded replacement for ``urllib.request.urlretrieve(url, dest)``."""
     policy = fetch_policy.get_fetch_policy()
+    if policy.text_only:
+        from . import fetch_rules
+
+        fetch_rules.refuse_in_text_only(url, "downloading a file")
     if get_url_guard() is None and policy.user_agent is None and not policy.rules_active:
         urllib.request.urlretrieve(url, dest)  # exactly the pre-0.7.1 call
         return

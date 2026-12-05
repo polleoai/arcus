@@ -213,6 +213,16 @@ set_fetch_policy(user_agent=honest_user_agent("https://example.org/our-crawler")
   this many seconds apart, or the site's `Crawl-delay` if that is longer (capped
   at 60 s). This needs a `state_dir`: the last request time is kept there under
   a file lock, so separate processes take turns.
+- **`text_only=True`**: no browser, no page JavaScript, no yt-dlp and no file
+  downloads. A web page is fetched once (guard, upstream proxy, agent,
+  robots.txt and rate limit all apply) and its static HTML is converted with
+  the same cleanup as a browser capture. Images and media are listed by URL,
+  never fetched. Anything that can't be read that way is refused, never
+  returned empty. A page with almost no text without its scripts raises
+  `NeedsJavaScriptError`. A response that isn't a web page or plain text, or is
+  over 5 MB, raises `NotTextError`. X threads, deep capture, videos and
+  PDF/Office/image files raise `TextOnlyRefusal`. All three are
+  `UrlRefusedError`s (exit `URL_REFUSED`).
 
 ## Types reference
 
