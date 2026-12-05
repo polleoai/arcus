@@ -76,6 +76,12 @@ semver (no leading `v`) to match the release-tag convention.
   `navigator.userAgent`) and yt-dlp. `honest_user_agent(contact)` builds
   `arcus/<version> (+<contact>)`. Without a policy, each path keeps its
   current agent.
+- **Arcus can honour robots.txt and space out requests to one site.** Both are
+  opt-in. `set_fetch_policy(robots=True)` checks the site's robots.txt before
+  every request, redirects included, and refuses a disallowed URL with
+  `URL_REFUSED` without requesting it. `min_interval=` (with `state_dir=`)
+  keeps requests to one site that many seconds apart, or the site's
+  Crawl-delay if longer, across processes.
 
 ## [0.12.0] — 2026-12-03
 
