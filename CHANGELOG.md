@@ -30,6 +30,18 @@ semver (no leading `v`) to match the release-tag convention.
   line in it that read like page chrome ("Next", "Yes", a lone "#") was
   dropped. Links in a code block were also rewritten as if they were links on
   the page. Code blocks now come through as written.
+- **Article text that reads like a button is no longer dropped.** On pages
+  read through the browser, a line that was exactly a common page-control
+  label ("Yes", "No", "Next", "Code", "Share", "Search", "Continue", …) was
+  removed as site chrome even in the article itself: a FAQ answer "Yes", a
+  "Code" heading, a list item "Continue". Text in the page's own headings,
+  paragraphs, list items and FAQ entries is now kept; the same words on
+  buttons, in menus and toolbars, or in a small widget beside its buttons are
+  still left out.
+- **FAQ entries and definition lists keep question and answer apart.** A
+  `<summary>` ran into the answer below it ("SearchUse the box…") and a term
+  into its definition ("For Unicode patterns:Matches…"); each is now its own
+  paragraph.
 
 ### Added
 - **More embedded media is kept.** Videos from Wistia, Dailymotion, Twitch and

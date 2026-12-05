@@ -711,6 +711,8 @@ function htmlToMarkdown(html, baseUrl, videos = [], audio = []) {
 
   // Convert paragraphs and divs to double newlines
   text = text.replace(/<\/p\s*>/gi, '\n\n');
+  // A FAQ's question and answer, and a definition list's terms, are blocks too (#34).
+  text = text.replace(/<\/(?:summary|details|dt|dd|dl)\s*>/gi, '\n\n');
   text = text.replace(/<br(?![\w-])[^>]*>/gi, '\n');
   text = text.replace(/<\/div\s*>/gi, '\n');
 
