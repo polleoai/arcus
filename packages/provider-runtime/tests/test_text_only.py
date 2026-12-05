@@ -251,5 +251,45 @@ def test_factory_extracts_a_static_page_and_reports_refusals(site, no_browser, t
     assert "/pic.png" not in site.paths() and "/app.js" not in site.paths()
 
 
+# ── gate mode + robots: the browser only on request ───────────────────────────
+# The browser and yt-dlp follow redirects themselves, so robots.txt can only
+# catch a redirect to a disallowed URL after the request. With an upstream
+# proxy and robots.txt both on (a collector), they are refused unless the
+# caller allows them explicitly.
+
+
+def _gate_and_robots(**extra):
+    return (ug.using_url_guard(lambda u: None, upstream_proxy="http://job:t@127.0.0.1:9"),
+            fpol.using_fetch_policy(robots=True, **extra))
+
+
+def test_gate_mode_with_robots_refuses_the_browser_and_ytdlp(no_browser):
+    from arcus.provider_runtime.providers.youtube import ytdlp_adapter as ya
+    g, p = _gate_and_robots()
+    with g, p:
+        with pytest.raises(TextOnlyRefusal) as ei:
+            fp.fetch_page("https://example.test/a")
+        assert "text_only" in str(ei.value)
+        with pytest.raises(TextOnlyRefusal):
+            fp.fetch_x_tweet("https://x.com/someone/status/20")
+        with pytest.raises(TextOnlyRefusal):
+            ya.fetch_metadata("https://www.youtube.com/watch?v=abcdefghijk")
+
+
+def test_the_browser_can_be_allowed_explicitly(monkeypatch):
+    from arcus.provider_runtime import fetch_rules as fr
+    called = []
+    monkeypatch.setattr(fp, "_fetch_page", lambda url, session, deep=False: called.append(url) or "ok")
+    monkeypatch.setattr(fr, "_rules", lambda origin, policy: fr.RobotsRules(allow_all=True))
+    g, p = _gate_and_robots(allow_browser=True)
+    with g, p:
+        assert fp.fetch_page("https://example.test/a") == "ok"
+    assert called == ["https://example.test/a"]
+    with ug.using_url_guard(lambda u: None, upstream_proxy="http://job:t@127.0.0.1:9"):
+        assert fp.fetch_page("https://example.test/b") == "ok"  # robots off: unchanged
+    with fpol.using_fetch_policy(robots=True):
+        assert fp.fetch_page("https://example.test/c") == "ok"  # no gate: unchanged
+
+
 def test_off_by_default():
     assert fpol.get_fetch_policy().text_only is False
