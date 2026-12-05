@@ -6,6 +6,15 @@ semver (no leading `v`) to match the release-tag convention.
 
 ## [Unreleased]
 
+### Fixed
+- **A web page read as plain text keeps every word of a line that mentions
+  cookies or signing in.** The plain-text fallback cut any line from the
+  words "cookie", "sign in", "log in", "sign up" or "accept all" to its end,
+  in any letter case, and joined what was left to the next line: "The cookie
+  jar is on the shelf." became "The ". Now only a line that is nothing but a
+  sign-in or cookie button label ("Sign in", "Accept all cookies") is left
+  out.
+
 ## [0.12.0] — 2026-12-03
 
 Videos embedded in web pages now show up in the capture, and sheet names and

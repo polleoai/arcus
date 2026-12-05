@@ -1549,14 +1549,22 @@ def _plain_text_to_markdown(text):
     return escape_md_text(clean_text(text))
 
 
+# A line holding nothing but a sign-in or cookie-consent control's label.
+_UI_LABEL_LINE = re.compile(
+    r'^[ \t]*(?:sign[ -]?(?:up|in)|log[ -]?(?:in|out)|accept(?: all)?(?: cookies)?'
+    r'|reject all(?: cookies)?|allow all(?: cookies)?|(?:cookie|privacy) (?:settings|preferences)'
+    r'|manage (?:cookies|preferences))(?: (?:now|here|for free))?[.!]?[ \t]*(?:\n|$)',
+    re.IGNORECASE | re.MULTILINE)
+
+
 def clean_text(text):
     """Clean up extracted page text."""
-    text = re.sub(r'\n{3,}', '\n\n', text)
     text = re.sub(r'\t+', ' ', text)
-    # Remove common UI artifacts
-    text = re.sub(r'(Sign up|Log in|Sign in|Cookie|Accept all).*\n?', '', text,
-                  flags=re.IGNORECASE)
-    return text.strip()
+    # Drop lines that are only a UI label (a "Sign in" button, an "Accept all
+    # cookies" banner button). Prose mentioning these words keeps every word
+    # (#33): this used to cut any line from the word to its end.
+    text = _UI_LABEL_LINE.sub('', text)
+    return re.sub(r'\n{3,}', '\n\n', text).strip()
 
 
 if __name__ == "__main__":
