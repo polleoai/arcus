@@ -42,6 +42,13 @@ semver (no leading `v`) to match the release-tag convention.
   `<summary>` ran into the answer below it ("SearchUse the box…") and a term
   into its definition ("For Unicode patterns:Matches…"); each is now its own
   paragraph.
+- **A web page read as plain text keeps every word of a line that mentions
+  cookies or signing in.** The plain-text fallback cut any line from the
+  words "cookie", "sign in", "log in", "sign up" or "accept all" to its end,
+  in any letter case, and joined what was left to the next line: "The cookie
+  jar is on the shelf." became "The ". Now only a line that is nothing but a
+  sign-in or cookie button label ("Sign in", "Accept all cookies") is left
+  out.
 
 ### Added
 - **More embedded media is kept.** Videos from Wistia, Dailymotion, Twitch and
