@@ -229,6 +229,30 @@ For docs, `truncated` is absent when nothing was cut. X posts always carry
 `truncated` (`false` when complete), with `truncated_reason: "no_session"` when
 a long post was read without a session.
 
+### Web page media (`videos`, `audio`)
+
+The `html` provider keeps a page's embedded media where it sits in the body:
+`[Video: <title>](<url>)` or `[Audio: <title>](<url>)`, then its caption as an
+italic line. The same items, in page order, so you don't have to parse markdown:
+
+```python
+payload["extractor_detail"].get("videos")
+# [{"url": "https://www.youtube.com/watch?v=…", "kind": "embed", "poster": "https://…",
+#   "title": "…", "caption": "…"}, ...]
+#  kind: hls | mp4 | webm (a video file or stream) | embed (YouTube, Vimeo, Loom,
+#  Wistia, Dailymotion, Twitch, TikTok: the video's page, or for Wistia and
+#  TikTok, whose iframe doesn't name the page, the player URL)
+payload["extractor_detail"].get("audio")
+# [{"url": "https://ex.test/ep1.mp3", "kind": "mp3", "poster": None, "title": "…", "caption": ""}, ...]
+#  kind: mp3 | m4a | aac | ogg | opus | wav | flac | webm | audio (an audio file) |
+#  embed (Spotify, Apple Podcasts, SoundCloud: the page, or the player URL when
+#  the embed names no page)
+```
+
+Each key is present only when the page has such media. Nothing is fetched:
+the URLs come from the page. Iframes of other sites and non-http(s) sources
+are left out.
+
 ### PDF figures (`figures`, `figures_skipped`)
 
 The `pdf` provider keeps figures (both the Docling and the `pymupdf4llm` tier).

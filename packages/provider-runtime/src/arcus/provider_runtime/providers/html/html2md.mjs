@@ -278,19 +278,82 @@ function fileKind(url, type) {
 
 function oneLine(s) { return (s || '').replace(/\s+/g, ' ').trim(); }
 
-// A video site's player iframe → its watch URL (or null).
-function iframeVideo(src) {
+// A video or audio site's player iframe → its canonical URL (or null). Video
+// (#29, #32): YouTube, Vimeo, Loom, Wistia, Dailymotion, Twitch, TikTok. Audio
+// (#32): Spotify, Apple Podcasts, SoundCloud. Each id is checked against what
+// the site uses, so nothing else of the iframe URL reaches the note.
+function iframeMedia(src) {
   let m;
+  const video = (url, poster = null) => ({ url, kind: 'embed', poster, media: 'video' });
+  const audio = (url) => ({ url, kind: 'embed', poster: null, media: 'audio' });
   if ((m = /^https:\/\/(?:www\.)?youtube(?:-nocookie)?\.com\/embed\/([A-Za-z0-9_-]{6,20})(?:[?#]|$)/i.exec(src))) {
-    return { url: `https://www.youtube.com/watch?v=${m[1]}`, kind: 'embed', poster: `https://i.ytimg.com/vi/${m[1]}/hqdefault.jpg` };
+    return video(`https://www.youtube.com/watch?v=${m[1]}`, `https://i.ytimg.com/vi/${m[1]}/hqdefault.jpg`);
   }
   if ((m = /^https:\/\/player\.vimeo\.com\/video\/(\d{1,15})(?:[?#/]|$)/i.exec(src))) {
-    return { url: `https://vimeo.com/${m[1]}`, kind: 'embed', poster: null };
+    return video(`https://vimeo.com/${m[1]}`);
   }
   if ((m = /^https:\/\/(?:www\.)?loom\.com\/embed\/([0-9a-f]{16,64})(?:[?#]|$)/i.exec(src))) {
-    return { url: `https://www.loom.com/share/${m[1]}`, kind: 'embed', poster: null };
+    return video(`https://www.loom.com/share/${m[1]}`);
+  }
+  if ((m = /^https:\/\/fast\.wistia\.(?:net|com)\/embed\/(?:iframe|medias)\/([a-z0-9]{6,32})(?:[?#/]|$)/i.exec(src))) {
+    return video(`https://fast.wistia.net/embed/iframe/${m[1]}`);
+  }
+  if ((m = /^https:\/\/www\.tiktok\.com\/(?:embed\/v2|embed|player\/v1)\/(\d{8,25})(?:[?#/]|$)/i.exec(src))) {
+    return video(`https://www.tiktok.com/embed/v2/${m[1]}`);
+  }
+  if ((m = /^https:\/\/open\.spotify\.com\/(?:embed|embed-podcast)\/(track|episode|show|album|playlist|artist)\/([A-Za-z0-9]{10,40})(?:[?#/]|$)/i.exec(src))) {
+    return audio(`https://open.spotify.com/${m[1].toLowerCase()}/${m[2]}`);
+  }
+  if ((m = /^https:\/\/open\.spotify\.com\/embed\/?\?(?:[^#]*&)?uri=spotify(?::|%3A)(track|episode|show|album|playlist|artist)(?::|%3A)([A-Za-z0-9]{10,40})(?:[&#]|$)/i.exec(src))) {
+    return audio(`https://open.spotify.com/${m[1].toLowerCase()}/${m[2]}`);
+  }
+  let u;
+  try { u = new URL(src); } catch { return null; }
+  if (u.protocol !== 'https:') return null;
+  const q = (k) => u.searchParams.get(k);
+  const host = u.hostname.toLowerCase();
+  const dmId = (s) => (s && /^[a-z0-9]{5,12}$/i.test(s) ? s : null);
+  let id;
+  if (/^(?:www\.)?dailymotion\.com$/.test(host) && (m = /^\/embed\/video\/([a-z0-9]{5,12})\/?$/i.exec(u.pathname))) id = m[1];
+  else if (host === 'geo.dailymotion.com' && /^\/player(?:\/[\w-]+\.html)?$/.test(u.pathname)) id = dmId(q('video'));
+  if (id) return video(`https://www.dailymotion.com/video/${id}`, `https://www.dailymotion.com/thumbnail/video/${id}`);
+  if (host === 'player.twitch.tv') {
+    if ((m = /^v?(\d{1,15})$/.exec(q('video') || ''))) return video(`https://www.twitch.tv/videos/${m[1]}`);
+    if (/^[A-Za-z0-9_]{1,25}$/.test(q('channel') || '')) return video(`https://www.twitch.tv/${q('channel')}`);
+    return null;
+  }
+  if (host === 'clips.twitch.tv' && u.pathname === '/embed' && /^[A-Za-z0-9_-]{1,100}$/.test(q('clip') || '')) {
+    return video(`https://clips.twitch.tv/${q('clip')}`);
+  }
+  if (host === 'embed.podcasts.apple.com'
+    && (m = /^\/([a-z]{2})\/podcast\/(?:([^/]{1,200})\/)?id(\d{1,15})\/?$/i.exec(u.pathname))) {
+    const ep = /^\d{1,20}$/.test(q('i') || '') ? `?i=${q('i')}` : '';
+    // The show's slug only when it is plain (it is optional in the URL).
+    const slug = m[2] && /^[A-Za-z0-9._-]+$/.test(m[2]) ? m[2] + '/' : '';
+    return audio(`https://podcasts.apple.com/${m[1].toLowerCase()}/podcast/${slug}id${m[3]}${ep}`);
+  }
+  if (host === 'w.soundcloud.com' && /^\/player\/?$/.test(u.pathname)
+    && (m = /^https:\/\/((?:api\.)?soundcloud\.com\/[A-Za-z0-9_\/-]{1,300})(?:[?#]|$)/.exec(q('url') || ''))) {
+    // An API URL (SoundCloud's own embed code) is no page to open: the
+    // player, reduced to that one parameter, is.
+    if (m[1].startsWith('api.')) return audio(`https://w.soundcloud.com/player/?url=${encodeURIComponent('https://' + m[1])}`);
+    return audio(`https://${m[1]}`);
   }
   return null;
+}
+
+// An audio file's kind, from its type or extension (#32).
+function audioKind(url, type) {
+  const t = (type || '').toLowerCase().split(';')[0].trim();
+  const byType = { 'audio/mpeg': 'mp3', 'audio/mp3': 'mp3', 'audio/ogg': 'ogg', 'audio/mp4': 'm4a', 'audio/x-m4a': 'm4a',
+    'audio/aac': 'aac', 'audio/wav': 'wav', 'audio/x-wav': 'wav', 'audio/wave': 'wav', 'audio/flac': 'flac',
+    'audio/x-flac': 'flac', 'audio/opus': 'opus', 'audio/webm': 'webm' };
+  if (byType[t]) return byType[t];
+  const ext = (/\.([a-z0-9]{2,5})$/i.exec(url.split(/[?#]/)[0]) || [])[1];
+  const e = (ext || '').toLowerCase();
+  if (['mp3', 'm4a', 'aac', 'ogg', 'opus', 'wav', 'flac', 'webm'].includes(e)) return e;
+  if (e === 'oga') return 'ogg';
+  return 'audio';
 }
 
 function httpUrl(src, baseUrl) {
@@ -315,10 +378,10 @@ function elementVideo(tag, attrs, inner, baseUrl) {
   }
   if (tag === 'iframe') {
     const src = httpUrl(attrValue(attrs, 'src') || attrValue(attrs, 'data-src'), baseUrl);
-    const v = src ? iframeVideo(src) : null;
+    const v = src ? iframeMedia(src) : null;
     return v ? { ...v, title, caption: '' } : null;
   }
-  // <video>
+  // <video> / <audio> (#32)
   let url = httpUrl(attrValue(attrs, 'src'), baseUrl), type = attrValue(attrs, 'type');
   if (!url) {
     for (const s of inner.matchAll(/<source(?![\w-])[^>]*>/gi)) {
@@ -327,10 +390,11 @@ function elementVideo(tag, attrs, inner, baseUrl) {
     }
   }
   if (!url) return null;
+  if (tag === 'audio') return { url, kind: audioKind(url, type), poster: null, media: 'audio', title, caption: '' };
   return { url, kind: fileKind(url, type), poster: httpUrl(attrValue(attrs, 'poster'), baseUrl), title, caption: '' };
 }
 
-const VIDEO_EL_RE = /<(video|mux-player|mux-video|iframe)(?![\w-])([^>]*?)(\s\/)?>(?:([\s\S]*?)<\/\1\s*>)?/gi;
+const VIDEO_EL_RE = /<(video|audio|mux-player|mux-video|iframe)(?![\w-])([^>]*?)(\s\/)?>(?:([\s\S]*?)<\/\1\s*>)?/gi;
 
 // Replace each video element in html by a token (pushed to vids); a video
 // iframe of an unknown site is left for stripChrome; other unusable ones go.
@@ -498,14 +562,15 @@ function collectDataVideos(html) {
 // ── placement: tokens → markdown lines, and the videos list ──────────────
 
 function videoMarkdown(v) {
-  const label = v.title ? `Video: ${escapeText(v.title)}` : 'Video';
+  const kind = v.media === 'audio' ? 'Audio' : 'Video';
+  const label = v.title ? `${kind}: ${escapeText(v.title)}` : kind;
   const line = `[${label}](${markdownUrl(v.url)})`;
   return v.caption ? `${line}\n\n*${escapeText(v.caption).replace(/[*_]/g, '\\$&')}*` : line;
 }
 
 // The videos list and each token's lines, in one pass over the paragraphs
 // (linear, #22): a video's placement hint is the last paragraph before it.
-function placeVideos(text, vids, data, list) {
+function placeVideos(text, vids, data, list, audio = []) {
   // Id-less players left: the page data's videos not placed yet, in order,
   // when there are exactly as many.
   const slots = vids.filter((v) => v.slot);
@@ -536,15 +601,16 @@ function placeVideos(text, vids, data, list) {
       if (!v || v.slot || !markdownUrl(v.url) || seenUrls.has(v.url)) return '';
       seenUrls.add(v.url);
       const md = videoMarkdown(v);
-      list.push({ url: v.url, kind: v.kind, poster: v.poster ?? null, title: v.title || '', caption: v.caption || '',
-        md, after: last.slice(-200) });
+      // n: the place among all media, so the fallback can merge both lists.
+      (v.media === 'audio' ? audio : list).push({ url: v.url, kind: v.kind, poster: v.poster ?? null,
+        title: v.title || '', caption: v.caption || '', md, after: last.slice(-200), n: list.length + audio.length });
       return md;
     });
   });
   return paras.join('\n\n');
 }
 
-function htmlToMarkdown(html, baseUrl, videos = []) {
+function htmlToMarkdown(html, baseUrl, videos = [], audio = []) {
   // Embedded videos (#29): a page can't forge a placeholder; the page data is
   // read before anything (scripts included) is stripped.
   html = html.replace(VIDEO_MARK_RE, '').replace(HEADING_MARK_RE, '').replace(LIST_MARK_RE, '');
@@ -674,7 +740,7 @@ function htmlToMarkdown(html, baseUrl, videos = []) {
   text = text.trim();
 
   // Videos last (#29): each token becomes its finished lines, in document order.
-  text = placeVideos(text, vids, data, videos);
+  text = placeVideos(text, vids, data, videos, audio);
   return text.replace(/\n{3,}/g, '\n\n').trim();
 }
 
@@ -1310,10 +1376,14 @@ try {
   } else {
     const title = extractTitle(html);
     const videos = [];
-    const md = htmlToMarkdown(html, baseUrl, videos);
+    const audio = [];
+    const md = htmlToMarkdown(html, baseUrl, videos, audio);
     if (title) stdout.write(`# ${title}\n\n`);
     stdout.write(md + '\n');
-    if (wantVideos) process.stderr.write(`ARCUS_VIDEOS ${JSON.stringify(videos)}\n`);
+    if (wantVideos) {
+      process.stderr.write(`ARCUS_VIDEOS ${JSON.stringify(videos)}\n`);
+      process.stderr.write(`ARCUS_AUDIO ${JSON.stringify(audio)}\n`);
+    }
   }
 } catch (err) {
   process.stderr.write(`error: ${err.message}\n`);
