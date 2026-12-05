@@ -45,6 +45,16 @@ _REVEAL_ROOT_RE = re.compile(r'class\s*=\s*["\'][^"\']*\breveal\b', re.IGNORECAS
 _SECTION_OPEN_RE = re.compile(r"<section\b", re.IGNORECASE)
 _TITLE_RE = re.compile(r"<title\b[^>]*>(.*?)</title>", re.IGNORECASE | re.DOTALL)
 _MIN_SLIDES = 3
+_INDENT = "\ue005"          # list indentation (#31), spaces once a slide's text is clean
+_LIST_MAX_DEPTH = 10
+_LIST_MAX_NUMBER = 999999999
+
+
+def _list_number(v):
+    """An <ol> start / <li> value attribute as a list number, or None."""
+    if v is None or not re.fullmatch(r"\s*[+-]?\d{1,12}\s*", v):
+        return None
+    return min(max(int(v), 0), _LIST_MAX_NUMBER)
 
 _SKIP_TAGS = {"script", "style", "aside"}
 _LINEBREAK_END = {"p", "div", "h1", "h2", "h3", "h4", "h5", "h6",
@@ -64,19 +74,102 @@ class _DeckParser(HTMLParser):
         self._skip = 0                     # >0 while inside script/style/aside
         # Open tables (#30), innermost last: rows of cells, caption and stray text.
         self._tables: list[dict] = []
+        # Open lists (#31), innermost last; `over` counts lists past the depth cap.
+        self._lists: list[dict] = []
+        self._lists_over = 0
+        self._last_li: tuple[list[str], int] | None = None   # the last item marker emitted
+        self._resume: str | None = None   # indent for text after a child list
 
-    def _emit(self, s: str) -> None:
-        """Text goes to the open table cell, caption or stray text, else the slide."""
+    def _emit(self, s: str) -> tuple[list[str], int]:
+        """Text goes to the open table cell, caption or stray text, else the slide.
+        Returns where it went (a list item's marker may be rewritten later)."""
+        target = self._target()
+        target.append(s)
+        return target, len(target) - 1
+
+    def _target(self) -> list[str]:
         if not self._tables:
-            self._buf.append(s)
-            return
+            return self._buf
         t = self._tables[-1]
         if t["cell"] is not None:
-            t["cell"].append(s)
-        elif t["in_caption"]:
-            t["caption"].append(s)
+            return t["cell"]
+        return t["caption"] if t["in_caption"] else t["stray"]
+
+    def _list_tag(self, tag: str, attrs, end: bool) -> bool:
+        """List structure (#31): a child list is indented under its parent item
+        by the parent marker's width, an <ol> is numbered (start, value and
+        reversed honoured). True when the tag was a list part."""
+        if tag in ("ul", "ol"):
+            if not end:
+                if len(self._lists) >= _LIST_MAX_DEPTH:
+                    self._lists_over += 1
+                    return True
+                a = dict(attrs or [])
+                ordered = tag == "ol"
+                start = _list_number(a.get("start")) if ordered else None
+                self._lists.append({"ordered": ordered, "reversed": ordered and "reversed" in a,
+                                    "n": 1 if start is None else start, "counted": start is not None,
+                                    "width": 0, "items": 0, "marks": []})
+                return True
+            if self._lists_over:
+                self._lists_over -= 1
+            elif self._lists:
+                lst = self._lists.pop()
+                if lst["reversed"] and not lst["counted"]:
+                    # Counted down from the number of items, known only now.
+                    n = len(lst["marks"])
+                    for target, i, value, lead in lst["marks"]:
+                        n = value if value is not None else n
+                        target[i] = lead + f"{max(n, 0)}. "
+                        n -= 1
+                # A blank line after a list (#26): text right after it would
+                # otherwise be a lazy continuation of its last item. After a
+                # child list, text that follows is its parent item's, indented.
+                self._emit("\n" if self._lists else "\n\n")
+                if self._lists:
+                    self._resume = _INDENT * sum(o["width"] for o in self._lists)
+            self._last_li = None
+            return True
+        if tag != "li":
+            return False
+        if end:
+            return True
+        self._resume = None
+        lst = self._lists[-1] if self._lists else None
+        target = self._target()
+        # An item holding only a list: the child's first item on the parent's line
+        # ("- - a"); a bare "-" on its own line would underline the text above.
+        same_line = (lst is not None and lst["items"] == 0 and len(self._lists) > 1
+                     and self._last_li is not None and self._last_li[0] is target
+                     and self._last_li[1] == len(target) - 1)
+        # A new line per item; the first item of a top-level list keeps the
+        # blank line it always had before it.
+        at_line_start = bool(target) and target[-1].endswith("\n") and (
+            len(self._lists) > 1 or (lst is not None and lst["items"] > 0))
+        lead = ("" if at_line_start else "\n") + _INDENT * sum(o["width"] for o in self._lists[:-1])
+        if same_line:
+            lead = ""
+        if lst is None or not lst["ordered"]:
+            marker = "-"
         else:
-            t["stray"].append(s)
+            value = _list_number(dict(attrs or []).get("value"))
+            if value is not None:
+                lst["n"] = value
+            marker = f"{max(min(lst['n'], _LIST_MAX_NUMBER), 0)}."
+            lst["n"] += -1 if lst["reversed"] else 1
+            # A child list can interrupt its parent's text only if it starts at 1
+            # (CommonMark); otherwise a blank line goes before it.
+            if (not same_line and len(self._lists) > 1 and lst["items"] == 0
+                    and (marker != "1." or (lst["reversed"] and not lst["counted"]))):
+                lead = "\n" + lead
+        target, i = self._emit(lead + marker + " ")
+        self._last_li = (target, i)
+        if lst is not None:
+            lst["items"] += 1
+            lst["width"] = len(marker) + 1
+            if lst["ordered"]:
+                lst["marks"].append((target, i, value, lead))
+        return True
 
     def _close_cell(self, t: dict) -> None:
         if t["cell"] is not None:
@@ -157,11 +250,9 @@ class _DeckParser(HTMLParser):
             return
         if self._skip or self._section_depth == 0:
             return
-        if self._table_tag(tag, attrs, False):
+        if self._table_tag(tag, attrs, False) or self._list_tag(tag, attrs, False):
             return
-        if tag == "li":
-            self._emit("\n- ")
-        elif tag == "br":
+        if tag == "br":
             self._emit("\n")
 
     def handle_endtag(self, tag):
@@ -185,19 +276,21 @@ class _DeckParser(HTMLParser):
             return
         if self._skip or self._section_depth == 0:
             return
-        if self._table_tag(tag, None, True):
+        if self._table_tag(tag, None, True) or self._list_tag(tag, None, True):
             return
-        if tag in ("ul", "ol"):
-            # A blank line (#26): text right after the list would otherwise
-            # be a lazy continuation of its last item.
-            self._emit("\n\n")
-        elif tag in _LINEBREAK_END:
+        if tag in _LINEBREAK_END:
             self._emit("\n")
 
     def handle_data(self, data):
         if self._skip or self._section_depth == 0:
             return
         # Already decoded (convert_charrefs); page text stays text (#23).
+        data = data.replace(_INDENT, "")
+        if data.strip():
+            self._last_li = None
+            if self._resume is not None:
+                self._emit("\n" + self._resume)
+                self._resume = None
         self._emit(escape_md_text(data))
 
 
@@ -210,7 +303,8 @@ def _clean(text: str) -> str:
         if not ln and (not out or not out[-1]):
             continue
         out.append(ln)
-    return break_field_seps("\n".join(out).strip())  # pieces joined: no "::" (#25)
+    # List indentation (#31) is a mark until here, so the trims above keep it.
+    return break_field_seps("\n".join(out).strip()).replace(_INDENT, " ")  # pieces joined: no "::" (#25)
 
 
 def looks_like_slide_deck(html_text: str) -> bool:

@@ -11,6 +11,7 @@ Exit codes:
   1 — failure (error message on stderr)
 """
 
+import bisect
 import re
 import secrets
 import sys
@@ -367,6 +368,55 @@ def _strip_engagement_metrics(text):
     return re.sub(r'\n{3,}', '\n\n', '\n'.join(out)).strip() + '\n'
 
 
+# A list item line: its indent, marker, and the space after the marker.
+_LIST_ITEM_RE = re.compile(r'^( *)([-*+]|\d{1,9}[.)])( +|$)')
+_FENCE_OPEN = re.compile(r'^ *(`{3,}|~{3,})')
+
+
+def _code_fence_lines(text):
+    """(line, in_code) for each line of markdown, in_code being True for a
+    fenced code block's lines, its fences included. A fence may be indented
+    (code inside a list item); a block left open runs to the end, as in
+    CommonMark."""
+    fence = None
+    for line in text.split('\n'):
+        if fence is None:
+            m = _FENCE_OPEN.match(line)
+            # A backtick fence's info string can't hold a backtick (CommonMark).
+            if m and not (m.group(1)[0] == '`' and '`' in line[m.end():]):
+                fence, at = m.group(1), m.start(1)
+            yield line, fence is not None
+        else:
+            body = line.strip()
+            # The closing fence: the same character, at least as long, and
+            # indented at most 3 spaces past the opening fence's indent.
+            if (body and set(body) == {fence[0]} and len(body) >= len(fence)
+                    and len(line) - len(line.lstrip(' ')) <= at + 3):
+                fence = None
+            yield line, True
+
+
+def _outside_code(text, fn):
+    """text with fn applied to each run of lines outside fenced code blocks."""
+    out, run, code = [], [], []
+    for line, in_code in _code_fence_lines(text):
+        if in_code:
+            if run:
+                out.append(fn('\n'.join(run)))
+                run = []
+            code.append(line)
+        else:
+            if code:
+                out.append('\n'.join(code))
+                code = []
+            run.append(line)
+    if run:
+        out.append(fn('\n'.join(run)))
+    if code:
+        out.append('\n'.join(code))
+    return '\n'.join(out)
+
+
 def _strip_spa_chrome(text):
     """Strip SPA navigation chrome that html2md captures along with body
     content. Common across docs sites (Mintlify, Docusaurus, GitBook,
@@ -397,33 +447,38 @@ def _strip_spa_chrome(text):
     # Strip ALL of them; the count line and any orphan brackets get
     # caught too. Has to run BEFORE line-by-line processing because the
     # content spans line boundaries.
-    text = re.sub(
-        r'-\s*\[(Star|Fork)\s*\n[\d,]+\s*\n\([\d,]+\)\][^\n]*You must be signed[^\n]*\n?',
-        '', text,
-    )
-    text = re.sub(
-        r'-\s*\[(Star|Fork)\s*\n[\d,]+\][^\n]*You must be signed[^\n]*\n?',
-        '', text,
-    )
-    # Form C: truncated `- [Star\n45` with no closing bracket. Match the
-    # opener line + the next line containing only a number (with optional
-    # K/M/B suffix). Conservatively limit to the case where the next
-    # line is JUST a number — won't false-positive on real prose.
-    text = re.sub(
-        r'-\s*\[(Star|Fork)\s*\n[\d,]+(K|M|B)?\s*\n',
-        '', text,
-    )
-    # GitHub gist "Save ... to your computer" and embed-script lines —
-    # both contain the gist hash but the prefix/suffix differs by user
-    # and gist. Strip by anchoring on the stable "Save"/"Clone this
-    # repository" prefixes. Match with optional leading bullet/whitespace.
-    text = re.sub(r'^[-*\s]*Save [\w./]+ to your computer and use it in GitHub Desktop\.\s*$\n?',
-                  '', text, flags=re.MULTILINE)
-    text = re.sub(r'Clone this repository at <script src="[^"]+"></script>\s*\n?', '', text)
-    # "Learn more about clone URLs" markdown link — appears as a
-    # standalone line in gist captures, sometimes twice (modal + main).
-    text = re.sub(r'^\[Learn more about clone URLs\]\([^)]+\)\s*$\n?',
-                  '', text, flags=re.MULTILINE)
+    def _drop_gist_chrome(text):
+        text = re.sub(
+            r'-\s*\[(Star|Fork)\s*\n[\d,]+\s*\n\([\d,]+\)\][^\n]*You must be signed[^\n]*\n?',
+            '', text,
+        )
+        text = re.sub(
+            r'-\s*\[(Star|Fork)\s*\n[\d,]+\][^\n]*You must be signed[^\n]*\n?',
+            '', text,
+        )
+        # Form C: truncated `- [Star\n45` with no closing bracket. Match the
+        # opener line + the next line containing only a number (with optional
+        # K/M/B suffix). Conservatively limit to the case where the next
+        # line is JUST a number — won't false-positive on real prose.
+        text = re.sub(
+            r'-\s*\[(Star|Fork)\s*\n[\d,]+(K|M|B)?\s*\n',
+            '', text,
+        )
+        # GitHub gist "Save ... to your computer" and embed-script lines —
+        # both contain the gist hash but the prefix/suffix differs by user
+        # and gist. Strip by anchoring on the stable "Save"/"Clone this
+        # repository" prefixes. Match with optional leading bullet/whitespace.
+        text = re.sub(r'^[-*\s]*Save [\w./]+ to your computer and use it in GitHub Desktop\.\s*$\n?',
+                      '', text, flags=re.MULTILINE)
+        text = re.sub(r'Clone this repository at <script src="[^"]+"></script>\s*\n?', '', text)
+        # "Learn more about clone URLs" markdown link — appears as a
+        # standalone line in gist captures, sometimes twice (modal + main).
+        text = re.sub(r'^\[Learn more about clone URLs\]\([^)]+\)\s*$\n?',
+                      '', text, flags=re.MULTILINE)
+        return text
+
+    # Code blocks are left as written (#31).
+    text = _outside_code(text, _drop_gist_chrome)
 
     CHROME_LINES = {
         'Skip to main content',
@@ -482,7 +537,12 @@ def _strip_spa_chrome(text):
     GIST_AUTH_SUFFIX = re.compile(r'You must be signed in to (star|fork) (a|this) gist')
     SPA_NAV_LINK_LINES_DROP_AFTER_HEADER = False  # off by default
     out = []
-    for line in text.split('\n'):
+    for line, in_code in _code_fence_lines(text):
+        if in_code:
+            # A fenced code block is the page's content as written: no line
+            # of it is chrome, and its indentation is meaning (#31).
+            out.append(line)
+            continue
         s = line.strip()
         # Also detect chrome lines with leading markdown markers
         # (`- Embed`, `# Select an option`, `* Share`).
@@ -500,26 +560,48 @@ def _strip_spa_chrome(text):
         if '### ​' in line: line = line.replace('​', '')
         if '#### ​' in line: line = line.replace('​', '')
         out.append(line)
-    text = '\n'.join(out)
-    # Reduce excessive leading indentation on lines that aren't intentional
-    # markdown indentation (real list nesting / code blocks). Cap at 4
-    # leading spaces — Markdown treats 4+ as code block, which we don't
-    # want for prose lines that just happened to be indented in HTML.
     out2 = []
-    for line in text.split('\n'):
-        if line and line[0] == ' ' and line.lstrip().startswith('-'):
-            # Bullet item: collapse to single-level indentation.
-            out2.append('- ' + line.lstrip()[2:].lstrip() if line.lstrip().startswith('- ') else line.lstrip())
-        elif line.startswith('    ') and not line.startswith('     '):
-            # 4-space-indented prose line that's not a deeper code block.
-            out2.append(line.lstrip())
-        elif line.startswith(' ' * 8):
-            # Very-deep indentation (8+ spaces) on prose — flatten.
-            out2.append(line.lstrip())
-        else:
+    # Leading indentation in prose that just happened to be indented in the
+    # HTML is reduced (4+ spaces would read as a code block). Indentation that
+    # nests (#31) is kept: a list item under an open item, and an item's own
+    # paragraphs, media and code at its content column. cols holds the open
+    # items' content columns, outermost first.
+    cols = []
+    for line, in_code in _code_fence_lines('\n'.join(out)):
+        indent = len(line) - len(line.lstrip(' '))
+        nested = bool(cols) and 0 < indent <= cols[-1]
+        if in_code:
+            if indent == 0:
+                cols = []  # code at the margin ends any list
             out2.append(line)
-    text = '\n'.join(out2)
-    return re.sub(r'\n{3,}', '\n\n', text)
+            continue
+        if not line.strip():
+            out2.append(line)
+            continue
+        item = _LIST_ITEM_RE.match(line)
+        if item:
+            if indent and not nested:
+                # A bullet with no open item to nest under: one level.
+                body = line.lstrip()
+                line = '- ' + body[2:].lstrip() if body.startswith('- ') else body
+                indent = 0
+            while cols and cols[-1] > indent:
+                cols.pop()
+            # Content starts after the marker's spaces (1 to 4; with more, or
+            # none, one space belongs to the marker).
+            gap = len(item.group(3))
+            cols.append(indent + len(item.group(2)) + (gap if 1 <= gap <= 4 else 1))
+            out2.append(line)
+            continue
+        if indent == 0:
+            cols = []
+        elif (at := bisect.bisect_left(cols, indent)) < len(cols) and cols[at] == indent:
+            del cols[at + 1:]  # cols ascend: a binary search keeps this linear
+        elif (line.startswith('    ') and not line.startswith('     ')) or line.startswith(' ' * 8):
+            line = line.lstrip()
+            cols = []
+        out2.append(line)
+    return _outside_code('\n'.join(out2), lambda t: re.sub(r'\n{3,}', '\n\n', t))
 
 
 def _truncate_at_x_chrome(text):
@@ -1324,23 +1406,26 @@ def _resolve_relative_urls_in_markdown(text, base_url):
             return False
         return True
 
-    # Image references
-    text = re.sub(
-        r'(!\[[^\]]*\]\()([^)\s]+)(\s+"[^"]*")?(\))',
-        lambda m: m.group(1) + (_abs(m.group(2)) if _is_relative(m.group(2)) else m.group(2))
-                  + (m.group(3) or '') + m.group(4),
-        text,
-    )
-    # Inline link references — but only when the URL is clearly a path
-    # (contains `/` or starts with `.`); skip plain words inside [...]()
-    # like `[Letta_AI](Letta_AI)` style cross-references.
-    def _link_sub(m):
-        url = m.group(2)
-        if _is_relative(url) and ('/' in url or url.startswith('.')):
-            return m.group(1) + _abs(url) + m.group(3)
-        return m.group(0)
-    text = re.sub(r'(\[[^\]]+\]\()([^)\s]+)(\))', _link_sub, text)
-    return text
+    def _resolve(text):
+        # Image references
+        text = re.sub(
+            r'(!\[[^\]]*\]\()([^)\s]+)(\s+"[^"]*")?(\))',
+            lambda m: m.group(1) + (_abs(m.group(2)) if _is_relative(m.group(2)) else m.group(2))
+                      + (m.group(3) or '') + m.group(4),
+            text,
+        )
+        # Inline link references — but only when the URL is clearly a path
+        # (contains `/` or starts with `.`); skip plain words inside [...]()
+        # like `[Letta_AI](Letta_AI)` style cross-references.
+        def _link_sub(m):
+            url = m.group(2)
+            if _is_relative(url) and ('/' in url or url.startswith('.')):
+                return m.group(1) + _abs(url) + m.group(3)
+            return m.group(0)
+        return re.sub(r'(\[[^\]]+\]\()([^)\s]+)(\))', _link_sub, text)
+
+    # Code blocks show markdown as written, links included (#31).
+    return _outside_code(text, _resolve)
 
 
 def fetch_page(url, deep=False):
@@ -1527,6 +1612,52 @@ _MARK_TABLES_JS = """(nonce) => {
 }"""
 
 
+_MARK_LISTS_JS = """(nonce) => {
+  // Each rendered <li> starts with a token naming its indent and marker (#31):
+  // a child list is indented by its parent marker's width, an <ol> numbered
+  // (start, value and reversed honoured). Items that don't render on their own
+  // line (inline menus) and hidden ones get none.
+  const indentOf = new WeakMap();   // li -> indent of its content
+  const depthOf = new WeakMap();
+  const atOf = new WeakMap();       // li -> indent of its own marker
+  let n = 0;
+  for (const list of document.body.querySelectorAll('ul, ol')) {
+    if (!list.getClientRects().length) continue;
+    const parent = list.parentElement && list.parentElement.closest('li');
+    const base = parent && indentOf.has(parent) ? indentOf.get(parent) : 0;
+    const depth = parent && depthOf.has(parent) ? depthOf.get(parent) + 1 : 0;
+    const items = [...list.children].filter((c) => c.tagName === 'LI');
+    const ordered = list.tagName === 'OL';
+    const reversed = ordered && list.reversed;
+    let marked = false;
+    let first = true;
+    let num = ordered && list.hasAttribute('start') ? list.start : (reversed ? items.length : 1);
+    for (const li of items) {
+      if (ordered && li.hasAttribute('value')) num = li.value;
+      const marker = ordered ? Math.min(Math.max(num, 0), 999999999) + '.' : '-';
+      num += reversed ? -1 : 1;
+      if (!li.getClientRects().length) continue;
+      const d = getComputedStyle(li).display;
+      if (d !== 'list-item' && d !== 'block') continue;
+      // Past ten levels a list goes on at the tenth level's indent.
+      const capped = depth >= 10;
+      indentOf.set(li, capped ? base : base + marker.length + 1);
+      depthOf.set(li, capped ? depth - 1 : depth);
+      const at = capped ? atOf.get(parent) || 0 : base;
+      atOf.set(li, at);
+      // A child list not starting at 1 needs a blank line before it (CommonMark).
+      const blank = first && depth > 0 && ordered && marker !== '1.' ? '-b' : '';
+      first = false;
+      li.insertBefore(document.createTextNode('\\ue012' + nonce + '-' + at + '-' + marker + blank + '\\ue013'), li.firstChild);
+      n += 1;
+      marked = true;
+    }
+    // The list's end, so the text after it starts a new block (#26).
+    if (marked) list.after(document.createTextNode('\\ue014' + nonce + '-' + base + '\\ue015'));
+  }
+  return n;
+}"""
+
 def _put_tables(md, tables, nonce):
     """Each table token in the escaped fallback text -> its markdown (#30)."""
     if not tables:
@@ -1554,6 +1685,42 @@ def _put_tables(md, tables, nonce):
     return re.sub(r"\n{3,}", "\n\n", md).strip()
 
 
+def _put_lists(md, nonce):
+    """Each list token in the escaped fallback text -> the item's indent and
+    marker (#31); the item's text follows on the same line. One pass over the
+    tokens; the whitespace around each is trimmed with str.strip (linear)."""
+    n = re.escape(nonce)
+    tok = re.compile("\ue012" + n + r"-(\d{1,6})-(-|\d{1,9}\.)(-b)?\ue013|\ue014" + n + r"-(\d{1,6})\ue015")
+    ms = list(tok.finditer(md))
+    if not ms:
+        return md
+    chunks = [md[:ms[0].start()]] + [md[a.end():b.start()] for a, b in zip(ms, ms[1:])] + [md[ms[-1].end():]]
+    out = [chunks[0]]
+    prev_item = False   # the token before was an item's, with only whitespace since
+    for i, m in enumerate(ms):
+        after = chunks[i + 1].lstrip()
+        if m.group(2) is not None:
+            marker = m.group(2) + " "
+            if prev_item:
+                # An item holding only a list: "- - a" (a bare "-" line would
+                # underline the text above it).
+                out[-1] = ""
+                out.append(marker)
+            else:
+                # A child list not starting at 1 can't interrupt its parent's
+                # text (CommonMark): a blank line before it (-b).
+                out[-1] = out[-1].rstrip() + "\n\n" if m.group(3) else out[-1].rstrip(" \t")
+                out.append(" " * int(m.group(1)) + marker)
+            prev_item = not after
+        else:
+            # A list's end: a new line when another token follows, else a blank
+            # line, the text after it indented as the item it is in.
+            out[-1] = out[-1].rstrip()
+            out.append("\n" if i + 1 < len(ms) and not after else "\n\n" + " " * int(m.group(4)))
+            prev_item = False
+        out.append(after)
+    return re.sub(r"\n{3,}", "\n\n", "".join(out)).rstrip()
+
 def _pick_main_text(page, tables=None, nonce=""):
     """Text of the page's content root, or None when the page has < 100 chars.
     With a `tables` list, the page's tables are read into it and left as
@@ -1573,6 +1740,10 @@ def _pick_main_text(page, tables=None, nonce=""):
                 tables.extend(found)
         except Exception:
             pass  # tables read as text, as before
+        try:
+            page.evaluate(_MARK_LISTS_JS, nonce)
+        except Exception:
+            pass  # list items read as lines, as before
     body = page.inner_text("body") or ""
     body_len = len(body.strip())
     try:
@@ -1609,7 +1780,7 @@ def _fallback_markdown(page, base_url):
     text = _pick_main_text(page, tables, nonce)
     if not text:
         return None
-    md = _put_tables(_plain_text_to_markdown(text), tables, nonce)
+    md = _put_lists(_put_tables(_plain_text_to_markdown(text), tables, nonce), nonce)
     return PageText(_place_videos(md, videos), videos)
 
 
