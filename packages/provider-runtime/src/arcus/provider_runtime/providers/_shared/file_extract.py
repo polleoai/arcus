@@ -36,6 +36,8 @@ import contextvars
 import os
 import posixpath
 import re
+import shutil
+import time
 import zipfile
 import subprocess
 import urllib.parse
@@ -917,11 +919,32 @@ def _extract_pptx(filepath):
             'tier': tier, 'units': units, 'unit_key': 'slide'}
 
 
+_HTML2MD = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'html', 'html2md.mjs')
+
+
+_EPUB_HTML2MD_BUDGET_S = 120
+
+
+def _html_to_markdown(html, budget_s):
+    """html2md on a local HTML document (never fetches) within budget_s
+    seconds: markdown, or None when node or the converter is missing, fails,
+    or the budget is spent."""
+    if budget_s <= 1 or not shutil.which('node') or not os.path.isfile(_HTML2MD):
+        return None
+    try:
+        r = subprocess.run(['node', _HTML2MD], input=html, capture_output=True,
+                           text=True, timeout=budget_s)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return r.stdout.strip() if r.returncode == 0 else None
+
+
 def _extract_epub(filepath):
     """EPUB: pandoc handles spine order, chapter headings, and inline
     formatting correctly — much better than our tag-stripping fallback.
     The fallback walks .xhtml/.html files in name order (close-enough
-    reading order) and strips HTML tags via regex.
+    reading order) and converts each with html2md (headings, lists and tables
+    kept, #30), or strips its tags when node is missing.
 
     EPUB chapter files aren't a stable, user-meaningful locator unit, so
     units=[]/unit_key=None — but `tier` is recorded for the structured
@@ -938,14 +961,20 @@ def _extract_epub(filepath):
                 if (n.endswith('.xhtml') or n.endswith('.html')) and not n.startswith('META-INF/')
             )
             chunks = []
+            # One time budget for the whole book (a crafted EPUB can hold
+            # thousands of chapter files); past it, tags are stripped as before.
+            deadline = time.monotonic() + _EPUB_HTML2MD_BUDGET_S
             for entry in doc_entries:
                 try:
                     raw = zf.read(entry).decode('utf-8', errors='replace')
                 except (OSError, KeyError):
                     continue
-                stripped = re.sub(r'<[^>]+>', ' ', raw)
-                stripped = re.sub(r'\s+', ' ', stripped).strip()
-                chunks.append(stripped)
+                md = _html_to_markdown(raw, deadline - time.monotonic())
+                if md is None:
+                    md = re.sub(r'<[^>]+>', ' ', raw)
+                    md = re.sub(r'\s+', ' ', md).strip()
+                if md:
+                    chunks.append(md)
     except (zipfile.BadZipFile, OSError):
         chunks = []
     text = '\n\n'.join(chunks)

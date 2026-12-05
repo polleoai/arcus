@@ -11,10 +11,12 @@ Exit codes:
   1 — failure (error message on stderr)
 """
 
-import sys
 import re
+import secrets
+import sys
 
 from arcus.provider_runtime import url_guard
+from arcus.provider_runtime.providers._shared.html_table import table_blocks
 from arcus.provider_runtime.providers._shared.markdown_text import break_field_seps, escape_md_text, markdown_url
 
 
@@ -1495,8 +1497,67 @@ _DROP_LINK_MENUS_JS = """([minLinks, maxChars]) => {
 }"""
 
 
-def _pick_main_text(page):
-    """Text of the page's content root, or None when the page has < 100 chars."""
+# Tables in the plain-text fallback (#30): innerText runs a table's cells
+# together. Each rendered table with no table inside it is read cell by cell,
+# then replaced by a token line (OPEN<nonce>-<n>CLOSE, private-use marks) that
+# _put_tables turns into a GFM table (or text blocks for a layout table) once
+# the text is escaped. An outer layout table keeps its text, as before.
+_MARK_TABLES_JS = """(nonce) => {
+  const out = [];
+  const tables = [...document.body.querySelectorAll('table')]
+    .filter((t) => !t.querySelector('table') && t.getClientRects().length);
+  for (const t of tables) {
+    const rows = [];
+    for (const tr of t.rows) {
+      if (!tr.getClientRects().length) continue;  // a hidden row isn't page text
+      const cells = [];
+      for (const c of tr.cells) {
+        const text = c.getClientRects().length ? (c.innerText || '') : '';
+        cells.push({text, colspan: c.colSpan, rowspan: c.rowSpan});
+      }
+      rows.push(cells);
+    }
+    const caption = t.caption && t.caption.getClientRects().length ? (t.caption.innerText || '') : '';
+    const d = document.createElement('div');
+    d.textContent = '\\ue010' + nonce + '-' + out.length + '\\ue011';
+    t.replaceWith(d);
+    out.push({caption, rows});
+  }
+  return out;
+}"""
+
+
+def _put_tables(md, tables, nonce):
+    """Each table token in the escaped fallback text -> its markdown (#30)."""
+    if not tables:
+        return md
+
+    def one(m):
+        i = int(m.group(1))
+        if i >= len(tables) or not isinstance(tables[i], dict):
+            return ""
+        t = tables[i]
+        rows = []
+        for r in t.get("rows") or []:
+            cells = []
+            for c in r or []:
+                if not isinstance(c, dict):
+                    continue
+                text = escape_md_text(str(c.get("text") or ""))
+                cells.append({"text": text, "block": text, "colspan": c.get("colspan"),
+                              "rowspan": c.get("rowspan")})
+            rows.append(cells)
+        caption = escape_md_text(re.sub(r"\s+", " ", str(t.get("caption") or "")).strip())
+        return "\n\n" + table_blocks(rows, [caption]) + "\n\n"
+
+    md = re.sub("\ue010" + re.escape(nonce) + r"-(\d+)\ue011", one, md)
+    return re.sub(r"\n{3,}", "\n\n", md).strip()
+
+
+def _pick_main_text(page, tables=None, nonce=""):
+    """Text of the page's content root, or None when the page has < 100 chars.
+    With a `tables` list, the page's tables are read into it and left as
+    tokens in the text (#30; see _MARK_TABLES_JS)."""
     try:
         page.evaluate(_DROP_LINK_MENUS_JS, [_MENU_MIN_LINKS, _MENU_MAX_CHARS_PER_LINK])
     except Exception:
@@ -1505,6 +1566,13 @@ def _pick_main_text(page):
         page.evaluate(_DROP_CHROME_JS)
     except Exception:
         pass  # chrome stays in the text; it is still left out of the thinness check
+    if tables is not None:
+        try:
+            found = page.evaluate(_MARK_TABLES_JS, nonce)
+            if isinstance(found, list):
+                tables.extend(found)
+        except Exception:
+            pass  # tables read as text, as before
     body = page.inner_text("body") or ""
     body_len = len(body.strip())
     try:
@@ -1537,10 +1605,12 @@ def _fallback_markdown(page, base_url):
             videos = converted[1]
     except Exception:
         pass  # the text without its videos
-    text = _pick_main_text(page)
+    tables, nonce = [], secrets.token_hex(8)
+    text = _pick_main_text(page, tables, nonce)
     if not text:
         return None
-    return PageText(_place_videos(_plain_text_to_markdown(text), videos), videos)
+    md = _put_tables(_plain_text_to_markdown(text), tables, nonce)
+    return PageText(_place_videos(md, videos), videos)
 
 
 def _plain_text_to_markdown(text):
