@@ -56,12 +56,13 @@ _RESTRICTED_HINTS = (
 def _guarded(url: str):
     """Snapshot the caller URL guard; when set, check `url` and run yt-dlp
     through a per-call guard proxy (fails closed if it can't start)."""
-    guard = url_guard.get_url_guard()
+    guard, _override, upstream = url_guard._snapshot()
     if guard is None:
         yield None, None
         return
     url_guard.check_url(url, guard)
-    with url_guard.GuardProxy(guard) as proxy, url_guard.proxy_settings_ignored():
+    with url_guard.GuardProxy(guard, upstream=upstream) as proxy, \
+            url_guard.proxy_settings_ignored():
         yield guard, proxy
 
 

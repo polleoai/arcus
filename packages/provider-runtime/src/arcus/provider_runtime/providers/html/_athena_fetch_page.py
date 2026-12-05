@@ -162,13 +162,13 @@ def _run_guarded(fn, url, *args):
     or a proxy that stopped mid-fetch raises UrlRefusedError — even where
     the fetch code itself would have swallowed the failure.
     """
-    guard = url_guard.get_url_guard()
+    guard, override, upstream = url_guard._snapshot()
     if guard is None:
         return fn(url, _GuardSession(), *args)
     url_guard.check_url(url, guard)
-    with url_guard.GuardProxy(guard) as proxy:
+    with url_guard.GuardProxy(guard, upstream=upstream) as proxy:
         session = _GuardSession(guard, proxy)
-        with url_guard.using_url_guard(guard, urlopen=url_guard._current()[1]):
+        with url_guard.using_url_guard(guard, urlopen=override, upstream_proxy=upstream):
             try:
                 result = fn(url, session, *args)
             except Exception:
