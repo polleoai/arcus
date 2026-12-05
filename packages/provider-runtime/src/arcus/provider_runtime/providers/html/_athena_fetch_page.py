@@ -420,6 +420,91 @@ def _outside_code(text, fn):
     return '\n'.join(out)
 
 
+# Lines equal to one of these labels are page chrome on docs/app sites,
+# unless the page's own content says them (#34; see _KEEP_CONTENT_LABELS_JS).
+_CHROME_LINES = frozenset({
+    'Skip to main content',
+    'Search...',
+    'Search',
+    '⌘K',
+    '⌘KAsk AI',
+    'Ask AI',
+    'Navigation',
+    'On this page',
+    'On this page-',
+    'Table of contents',
+    'Edit this page',
+    'Was this page helpful?',
+    'Yes',
+    'No',
+    'Suggest edits',
+    'Last updated',
+    # Interactive tutorial / app widgets
+    'Start',
+    'Mark Complete',
+    'Mark as Complete',
+    'Mark as Read',
+    'Continue',
+    'Next', 'Previous',
+    '×',  # modal close button
+    # GitHub gist / repo page chrome
+    'Show Gist options',
+    'Embed',
+    'Select an option',
+    'Embed this gist in your website.',
+    'Copy sharable link for this gist.',
+    'Clone using the web URL.',
+    'Learn more about clone URLs',
+    'No results found',
+    'Share',
+    'Clone via HTTPS',
+    'Instantly share code, notes, and snippets.',
+    'Code',
+    'Revisions',
+    'Stars',
+    'Forks',
+})
+
+# Article text equal to a one-word chrome label (#34): a FAQ answer "Yes", a
+# "Code" heading, a list item "Continue". (Phrases like "Was this page
+# helpful?" or a gist's tagline are never article text and are always dropped.)
+# Each heading, paragraph, list item or FAQ entry whose whole text is such a
+# label gets _KEEP_MARK at its end, unless it is hidden (outside a <details>),
+# nothing but a link (pagination), part of a control (a button, menu, toolbar,
+# tab list, search box, form, dialog or navigation), or beside buttons in a
+# small widget. _strip_spa_chrome keeps the lines carrying the mark, then
+# removes the mark.
+_CONTENT_LABELS = sorted(label for label in _CHROME_LINES if re.fullmatch(r'[A-Za-z]+', label))
+_KEEP_MARK = '\ue007'
+_KEEP_CONTENT_LABELS_JS = """([labels, mark]) => {
+  const L = new Set(labels);
+  const CONTENT = 'p, li, h1, h2, h3, h4, h5, h6, dt, dd, summary, figcaption, blockquote';
+  const CONTROL = 'button, [role=button], [role=menu], [role=menubar], [role=menuitem],'
+    + ' [role=listbox], [role=option], [role=toolbar], [role=tablist], [role=tab],'
+    + ' [role=navigation], [role=search], [role=dialog], nav, form, menu, select';
+  const BESIDE = ':scope > button, :scope > [role=button], :scope > input, :scope > select';
+  const text = (el) => (el.textContent || '').replace(/\\s+/g, ' ').trim();
+  let n = 0;
+  for (const el of document.body.querySelectorAll(CONTENT)) {
+    // The source text, as html2md reads it (CSS text-transform aside).
+    if (!L.has(text(el))) continue;
+    // Hidden text is chrome (a closed dropdown), except a FAQ answer inside a
+    // collapsed <details>, which html2md still converts.
+    if (!el.getClientRects().length && !el.closest('details')) continue;
+    if (el.closest(CONTROL)) continue;
+    if (el.querySelector('button, [role=button], input, select')) continue;
+    // An item that is nothing but a link is navigation (Previous / Next).
+    const only = el.children.length === 1 ? el.firstElementChild : null;
+    if (only && only.tagName === 'A' && text(only) === text(el)) continue;
+    const box = el.parentElement;  // a small widget with its own buttons
+    if (box && box.querySelector(BESIDE) && text(box).length < 200) continue;
+    el.append(mark);
+    n += 1;
+  }
+  return n;
+}"""
+
+
 def _strip_spa_chrome(text):
     """Strip SPA navigation chrome that html2md captures along with body
     content. Common across docs sites (Mintlify, Docusaurus, GitBook,
@@ -483,48 +568,7 @@ def _strip_spa_chrome(text):
     # Code blocks are left as written (#31).
     text = _outside_code(text, _drop_gist_chrome)
 
-    CHROME_LINES = {
-        'Skip to main content',
-        'Search...',
-        'Search',
-        '⌘K',
-        '⌘KAsk AI',
-        'Ask AI',
-        'Navigation',
-        'On this page',
-        'On this page-',
-        'Table of contents',
-        'Edit this page',
-        'Was this page helpful?',
-        'Yes',
-        'No',
-        'Suggest edits',
-        'Last updated',
-        # Interactive tutorial / app widgets
-        'Start',
-        'Mark Complete',
-        'Mark as Complete',
-        'Mark as Read',
-        'Continue',
-        'Next', 'Previous',
-        '×',  # modal close button
-        # GitHub gist / repo page chrome
-        'Show Gist options',
-        'Embed',
-        'Select an option',
-        'Embed this gist in your website.',
-        'Copy sharable link for this gist.',
-        'Clone using the web URL.',
-        'Learn more about clone URLs',
-        'No results found',
-        'Share',
-        'Clone via HTTPS',
-        'Instantly share code, notes, and snippets.',
-        'Code',
-        'Revisions',
-        'Stars',
-        'Forks',
-    }
+    CHROME_LINES = _CHROME_LINES
     # Also drop tutorial-progress strings like "0/10 completed",
     # "3/10 completed", etc.
     PROGRESS_RE = re.compile(r'^\d+/\d+ (completed|done|read)$')
@@ -545,6 +589,9 @@ def _strip_spa_chrome(text):
             # A fenced code block is the page's content as written: no line
             # of it is chrome, and its indentation is meaning (#31).
             out.append(line)
+            continue
+        if _KEEP_MARK in line:
+            out.append(line.replace(_KEEP_MARK, ''))  # the page's own text (#34)
             continue
         s = line.strip()
         # Also detect chrome lines with leading markdown markers
@@ -604,7 +651,8 @@ def _strip_spa_chrome(text):
             line = line.lstrip()
             cols = []
         out2.append(line)
-    return _outside_code('\n'.join(out2), lambda t: re.sub(r'\n{3,}', '\n\n', t))
+    text = _outside_code('\n'.join(out2), lambda t: re.sub(r'\n{3,}', '\n\n', t))
+    return text.replace(_KEEP_MARK, '')
 
 
 def _truncate_at_x_chrome(text):
@@ -1356,6 +1404,10 @@ def _render_via_html2md(page, url, deep=False):
                 pass
         else:
             page.wait_for_timeout(3500)
+        try:
+            page.evaluate(_KEEP_CONTENT_LABELS_JS, [_CONTENT_LABELS, _KEEP_MARK])
+        except Exception:
+            pass  # labels in the article may then be dropped as chrome, as before
         html = page.evaluate(_RENDERED_HTML_JS)
     except Exception:
         return None
@@ -1369,6 +1421,10 @@ def _render_via_html2md(page, url, deep=False):
     if converted is None or len(converted[0].strip()) <= 200:
         return None
     md = _strip_spa_chrome(_resolve_relative_urls_in_markdown(converted[0], base_url))
+    for m in converted[1] + converted[2]:
+        for k, v in m.items():
+            if isinstance(v, str):
+                m[k] = v.replace(_KEEP_MARK, '')
     # The videos (#29) and audio (#32) whose lines made it into the body.
     return PageText(md, [v for v in converted[1] if v['md'] in md],
                     [a for a in converted[2] if a['md'] in md])
