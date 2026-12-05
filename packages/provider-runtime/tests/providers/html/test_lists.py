@@ -307,3 +307,75 @@ def test_epub_fallback_keeps_nesting(tmp_path):
     with patch.object(fe, "_pandoc_to_markdown", return_value=""):
         out = fe._extract_epub(str(book))
     assert MIXED_MD in out["text"], out["text"]
+
+
+# ── the real fetch path ─────────────────────────────────────────────────────
+# fetch_page renders the page in Chromium, converts it with html2md, then runs
+# its own cleanup over the markdown. These go through all of it, so nothing
+# after the converter can undo the structure.
+
+FETCH_PAGE = ("<html><head><title>T</title></head><body><article><h1>Heading</h1>" + FILLER
+              + "<ul><li>one</li><li>two<ul><li>a</li><li>b<ul><li>deep</li></ul>"
+                "<p>more about b</p></li></ul></li><li>three</li></ul>" + FILLER
+              + "<ol><li>fruits<ul><li>apple</li><li>banana</li></ul></li>"
+                "<li>veg<ol><li>x<ol><li>y</li></ol></li></ol></li></ol>" + FILLER
+              + "<pre><code>def f(x):\n    if x:\n        return 1\n#\nYes\nNext\n</code></pre>" + FILLER
+              + "<ul><li>step<ul><li>sub<pre><code>if a:\n    b()\n</code></pre></li></ul></li>"
+                "<li>video<iframe src='https://www.youtube.com/embed/dQw4w9WgXcQ' title='Clip'></iframe></li></ul>"
+              + "<pre><code>![i](./a.png)\n[l](./doc/x)\n</code></pre>"
+              + FILLER + "<table><tr><th>Name</th><th>Score</th></tr><tr><td>A</td><td>1</td></tr></table>"
+              + FILLER + "</article></body></html>")
+
+
+@pytest.fixture(scope="module")
+def fetched():
+    import http.server
+    import threading
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            body = FETCH_PAGE.encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args):
+            pass
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        return str(fp.fetch_page(f"http://127.0.0.1:{server.server_address[1]}/page"))
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+@needs_chromium
+def test_fetch_page_keeps_nested_lists(fetched):
+    assert "- one\n- two\n  - a\n  - b\n    - deep\n\n    more about b\n- three" in fetched, fetched
+    assert "1. fruits\n   - apple\n   - banana\n2. veg\n   1. x\n      1. y" in fetched, fetched
+
+
+@needs_chromium
+def test_fetch_page_keeps_code_blocks_tables_and_media(fetched):
+    # Code keeps its indentation and every line, even ones that read like page chrome.
+    assert "```\ndef f(x):\n    if x:\n        return 1\n#\nYes\nNext\n```" in fetched, fetched
+    assert "- step\n  - sub\n\n    ```\n    if a:\n        b()\n    ```" in fetched, fetched
+    # Links in code are shown as written, not resolved against the page.
+    assert "```\n![i](./a.png)\n[l](./doc/x)\n```" in fetched, fetched
+    assert "- video\n\n  [Video: Clip](https://www.youtube.com/watch?v=dQw4w9WgXcQ)" in fetched, fetched
+    assert "| Name | Score |\n| --- | --- |\n| A | 1 |" in fetched, fetched
+
+
+def test_cleanup_reads_code_fences_and_item_columns_as_commonmark():
+    # A fence line indented past the opener's indent + 3 doesn't close the block.
+    md = "```md\n- item\n    ```\n    Next\n    ```\n```\nafter"
+    assert fp._strip_spa_chrome(md) == md
+    # An item's content column counts the spaces after its marker.
+    assert fp._strip_spa_chrome("1.  a\n    - b") == "1.  a\n    - b"
+    # Code that reads like gist page chrome is still code.
+    gist = "```\nSave a/b to your computer and use it in GitHub Desktop.\n```"
+    assert fp._strip_spa_chrome(gist) == gist

@@ -25,6 +25,11 @@ semver (no leading `v`) to match the release-tag convention.
   numbers mix as on the page, and a code block inside an item stays inside it.
   This holds in the plain-text fallback, in reveal.js slide decks and for EPUB
   books read without pandoc.
+- **Code blocks on web pages keep their indentation and every line.** A
+  code block on a page read through the browser lost its indentation, and a
+  line in it that read like page chrome ("Next", "Yes", a lone "#") was
+  dropped. Links in a code block were also rewritten as if they were links on
+  the page. Code blocks now come through as written.
 
 ### Added
 - **More embedded media is kept.** Videos from Wistia, Dailymotion, Twitch and
