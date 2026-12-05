@@ -215,6 +215,7 @@ def _run_guarded(fn, url, *args):
     the fetch code itself would have swallowed the failure.
     """
     fetch_rules.refuse_in_text_only(url, "the browser")
+    fetch_rules.refuse_browser_in_gate_mode(url, "the browser")
     guard, override, upstream = url_guard._snapshot()
     # robots.txt up front (no browser for a disallowed page); the page's own
     # rate-limit turn is taken by the navigation route, when it is sent.

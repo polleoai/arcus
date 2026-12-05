@@ -223,6 +223,11 @@ set_fetch_policy(user_agent=honest_user_agent("https://example.org/our-crawler")
   over 5 MB, raises `NotTextError`. X threads, deep capture, videos and
   PDF/Office/image files raise `TextOnlyRefusal`. All three are
   `UrlRefusedError`s (exit `URL_REFUSED`).
+- **Gate mode with robots.txt uses text-only mode.** The browser and yt-dlp
+  follow redirects themselves, so robots.txt can only catch a redirect to a
+  disallowed URL after it was requested. With an `upstream_proxy` and
+  `robots=True` both on, they are refused (`TextOnlyRefusal`): use
+  `text_only=True`, or pass `allow_browser=True` to accept the limit.
 
 ## Types reference
 

@@ -57,6 +57,7 @@ def _guarded(url: str):
     """Snapshot the caller URL guard; when set, check `url` and run yt-dlp
     through a per-call guard proxy (fails closed if it can't start)."""
     fetch_rules.refuse_in_text_only(url, "yt-dlp")
+    fetch_rules.refuse_browser_in_gate_mode(url, "yt-dlp")
     guard, _override, upstream = url_guard._snapshot()
     if guard is None:
         yield None, None

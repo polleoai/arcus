@@ -88,6 +88,19 @@ def text_only() -> bool:
     return fetch_policy.get_fetch_policy().text_only
 
 
+def refuse_browser_in_gate_mode(url: str, what: str) -> None:
+    """With an upstream proxy and robots.txt both on, refuse a fetcher that
+    follows redirects itself (the browser, yt-dlp): robots.txt could only
+    catch a redirect to a disallowed URL after it was requested. The caller
+    can accept that with ``allow_browser=True``."""
+    policy = fetch_policy.get_fetch_policy()
+    if policy.robots and not policy.allow_browser and url_guard._current_upstream() is not None:
+        raise TextOnlyRefusal(
+            url, f"{what} is refused with an upstream proxy and robots.txt on (it checks "
+                 "redirects only after the request): use text_only=True, or "
+                 "allow_browser=True to accept that")
+
+
 def refuse_in_text_only(url: str, what: str) -> None:
     """Raise TextOnlyRefusal when text-only mode is on: ``what`` can't run."""
     if text_only():
