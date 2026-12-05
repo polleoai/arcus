@@ -69,6 +69,13 @@ semver (no leading `v`) to match the release-tag convention.
   An unreachable proxy fails the fetch, and there is no direct fallback.
   Without the setting nothing changes, and environment proxy settings are
   still ignored under a guard.
+- **You can choose how Arcus identifies itself.**
+  `set_fetch_policy(user_agent=...)` (or `using_fetch_policy`) sets the exact
+  User-Agent of every request Arcus makes: plain fetches, HEAD probes,
+  downloads and their redirects, the headless browser (header and
+  `navigator.userAgent`) and yt-dlp. `honest_user_agent(contact)` builds
+  `arcus/<version> (+<contact>)`. Without a policy, each path keeps its
+  current agent.
 
 ## [0.12.0] — 2026-12-03
 

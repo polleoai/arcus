@@ -11,7 +11,7 @@ from typing import Any, Literal
 from yt_dlp import YoutubeDL
 from yt_dlp.utils import DownloadError
 
-from arcus.provider_runtime import url_guard
+from arcus.provider_runtime import fetch_policy, url_guard
 
 
 @dataclass(frozen=True)
@@ -67,7 +67,37 @@ def _guarded(url: str):
 
 
 def _opts(opts: dict[str, Any], proxy) -> dict[str, Any]:
+    ua = fetch_policy.current_user_agent()
+    if ua is not None:  # the caller's agent, on every yt-dlp request (#38)
+        opts = {**opts, "http_headers": {**(opts.get("http_headers") or {}), "User-Agent": ua}}
     return url_guard.guarded_ytdlp_opts(opts, proxy) if proxy is not None else opts
+
+
+def _apply_agent(ydl: Any) -> None:
+    """With a fetch policy agent set, put it on every request the instance
+    sends. yt-dlp's extractors set their own per-request User-Agent (the
+    YouTube clients do), which beats the ``http_headers`` option, so the
+    agent is set where requests are sent: ``ydl.urlopen``, which the
+    extractors and the downloaders all use (#38)."""
+    ua = fetch_policy.current_user_agent()
+    if ua is None:
+        return
+    import urllib.request
+
+    from yt_dlp.networking import Request
+
+    orig = ydl.urlopen
+
+    def _urlopen(req: Any, *args: Any, **kwargs: Any) -> Any:
+        if isinstance(req, str):
+            req = Request(req)
+        if isinstance(req, urllib.request.Request):
+            req.add_header("User-Agent", ua)
+        else:
+            req.headers["User-Agent"] = ua
+        return orig(req, *args, **kwargs)
+
+    ydl.urlopen = _urlopen
 
 
 def fetch_metadata(url: str) -> YtDlpMetadata:
@@ -81,6 +111,7 @@ def fetch_metadata(url: str) -> YtDlpMetadata:
         with _guarded(url) as (guard, proxy):
             with YoutubeDL(_opts(opts, proxy)) as ydl:
                 state = url_guard.guard_ytdlp(ydl, guard, proxy)
+                _apply_agent(ydl)
                 try:
                     info = ydl.extract_info(url, download=False)
                 except Exception:
@@ -182,6 +213,7 @@ def fetch_captions(
     with _guarded(url) as (guard, proxy):
         with YoutubeDL(_opts(opts, proxy)) as ydl:
             state = url_guard.guard_ytdlp(ydl, guard, proxy)
+            _apply_agent(ydl)
             try:
                 ydl.download([url])
             except Exception:
