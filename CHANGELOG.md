@@ -6,6 +6,17 @@ semver (no leading `v`) to match the release-tag convention.
 
 ## [Unreleased]
 
+Web pages keep more of their structure: tables, nested and numbered lists,
+code blocks, and article text that reads like a button. More embedded players
+are kept, audio included. Until now a table lost its rows and columns without
+any error or warning, so a capture could look complete while its table data
+could no longer be read back. For callers who collect from the open web, Arcus
+can now send guarded fetches through your own egress proxy, identify itself
+with a User-Agent you choose, honour robots.txt and space out requests to a
+site, and read pages in a text-only mode that never starts a browser. These
+are features, hence the minor version; each new setting is off by default, and
+pages without tables, lists or these embeds give the same result as before.
+
 ### Fixed
 - **Hostile link text can no longer stall a capture.** Text with a long run of
   `[` or `[a](b` and no closing bracket made the link and image patterns
@@ -16,10 +27,11 @@ semver (no leading `v`) to match the release-tag convention.
   figure, an unclosed `<title>` in a slide deck, and a run of `<` in captions
   or an EPUB chapter. Each is now one pass over the text.
 - **Tables on web pages keep their rows and columns.** A table used to come
-  out as its cells run together ("NameScoreA1B2"): the data was in the capture
-  but unreadable. A data table is now a Markdown pipe table: the header is the
-  table's header row (else its first row), a cell stays on one line with its
-  links and emphasis, a pipe in a cell is escaped, and a merged cell leaves
+  out as its cells run together ("NameScoreA1B2"), silently: no error or
+  warning, and the cell boundaries could not be recovered from the capture. A
+  data table is now a Markdown pipe table: the header is the table's header
+  row (else its first row), a cell stays on one line with its links and
+  emphasis, a pipe in a cell is escaped, and a merged cell leaves
   blank cells beside or below it. A caption is a paragraph before the table.
   Tables used only for layout (one column, a table inside a table, a code
   block in a cell, an icon beside a notice) become ordinary paragraphs. This
@@ -45,7 +57,8 @@ semver (no leading `v`) to match the release-tag convention.
   "Code" heading, a list item "Continue". Text in the page's own headings,
   paragraphs, list items and FAQ entries is now kept; the same words on
   buttons, in menus and toolbars, or in a small widget beside its buttons are
-  still left out.
+  still left out. A FAQ whose script hides the answer (rather than a
+  `<details>` element) can still lose a one-word answer.
 - **FAQ entries and definition lists keep question and answer apart.** A
   `<summary>` ran into the answer below it ("SearchUse the box…") and a term
   into its definition ("For Unicode patterns:Matches…"); each is now its own
