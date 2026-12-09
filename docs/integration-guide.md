@@ -157,8 +157,8 @@ with using_url_guard(my_policy):
   proxy. Your guard still sees every URL by name but no IP addresses, so the
   proxy must apply the address policy (refuse private, loopback and link-local
   results after its own lookup). A 403 from the proxy becomes `URL_REFUSED`. An
-  unreachable proxy, or any other answer, fails the fetch, and Arcus never
-  falls back to a direct connection. The token never appears in an error. It
+  unreachable proxy, or any other answer, fails the fetch as a network error
+  (not `URL_REFUSED`), and Arcus never falls back to a direct connection. The token never appears in an error. It
   must be set explicitly: `HTTP(S)_PROXY` and system proxy settings stay
   ignored under a guard. It can't be combined with `urlopen=`.
 - **Scoping:** `set_url_guard` is the process default; `using_url_guard` applies
@@ -190,7 +190,10 @@ Every request then carries exactly that agent, with or without a URL guard:
 plain fetches, HEAD probes and downloads with their redirect hops (any agent a
 call site set is replaced), the headless browser (the header and
 `navigator.userAgent`, for the page and all its sub-resources) and yt-dlp. Its
-scoping is the same as the URL guard's. The agent must be printable ASCII.
+scoping is the same as the URL guard's, with one difference to note:
+`using_fetch_policy` sets a complete policy for its block, so a setting you
+don't pass there takes its default, not the process policy's value. The agent
+must be printable ASCII.
 
 The same policy can make Arcus a polite crawler (both off by default):
 
