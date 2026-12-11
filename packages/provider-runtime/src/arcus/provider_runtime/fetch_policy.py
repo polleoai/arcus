@@ -5,6 +5,11 @@ historical behaviour. A caller that must identify itself honestly (a crawler
 or collector) sets a policy, and arcus applies it to every request it makes,
 with or without a URL guard:
 
+- ``robots``: honour robots.txt (RFC 9309) before every request, and
+  ``min_interval``: space requests to one host at least that many seconds
+  apart (or the site's Crawl-delay, if longer). Both are enforced in
+  :mod:`arcus.provider_runtime.fetch_rules`; the rate limit and the robots
+  cache live in ``state_dir``, so they hold across processes.
 - ``user_agent``: the exact User-Agent of every request. That covers urllib
   fetches, HEAD probes and downloads with their redirect hops (replacing any
   agent a call site sets), the headless browser (the header and
@@ -20,9 +25,11 @@ from __future__ import annotations
 
 import contextlib
 import contextvars
+import os
 import threading
 from collections.abc import Iterator
 from dataclasses import dataclass
+from typing import Any
 
 from .version import __version__
 
@@ -40,6 +47,14 @@ DEFAULT_CONTACT = "https://github.com/polleoai/arcus"
 @dataclass(frozen=True)
 class FetchPolicy:
     user_agent: str | None = None
+    robots: bool = False
+    min_interval: float = 0.0
+    state_dir: str | None = None
+
+    @property
+    def rules_active(self) -> bool:
+        """Whether robots.txt or the rate limit apply to each request."""
+        return self.robots or self.min_interval > 0
 
 
 def _check_user_agent(ua: str | None) -> str | None:
@@ -52,8 +67,20 @@ def _check_user_agent(ua: str | None) -> str | None:
     return ua
 
 
-def _make(user_agent: str | None = None) -> FetchPolicy:
-    return FetchPolicy(user_agent=_check_user_agent(user_agent))
+def _make(user_agent: str | None = None, robots: bool = False, min_interval: float = 0.0,
+          state_dir: Any = None) -> FetchPolicy:
+    try:
+        interval = float(min_interval)
+    except (TypeError, ValueError):
+        raise ValueError("min_interval must be a number of seconds") from None
+    if not interval >= 0 or interval == float("inf"):
+        raise ValueError("min_interval must be zero or a positive number of seconds")
+    if interval > 0 and state_dir is None:
+        raise ValueError("min_interval needs a state_dir: the per-host state must "
+                         "outlive one process to space requests across processes")
+    return FetchPolicy(user_agent=_check_user_agent(user_agent), robots=bool(robots),
+                       min_interval=interval,
+                       state_dir=None if state_dir is None else os.fspath(state_dir))
 
 
 _lock = threading.Lock()
@@ -62,18 +89,21 @@ _scoped: contextvars.ContextVar[FetchPolicy | None] = contextvars.ContextVar(
     "arcus_fetch_policy", default=None)
 
 
-def set_fetch_policy(*, user_agent: str | None = None) -> None:
+def set_fetch_policy(*, user_agent: str | None = None, robots: bool = False,
+                     min_interval: float = 0.0, state_dir: Any = None) -> None:
     """Set the process-wide default policy. No arguments restores the default."""
     global _default
-    policy = _make(user_agent)
+    policy = _make(user_agent, robots, min_interval, state_dir)
     with _lock:
         _default = policy
 
 
 @contextlib.contextmanager
-def using_fetch_policy(*, user_agent: str | None = None) -> Iterator[FetchPolicy]:
-    """Scope a policy to a ``with`` block in the current thread / async task."""
-    token = _scoped.set(_make(user_agent))
+def using_fetch_policy(*, user_agent: str | None = None, robots: bool = False,
+                       min_interval: float = 0.0, state_dir: Any = None) -> Iterator[FetchPolicy]:
+    """Scope a policy to a ``with`` block in the current thread / async task.
+    It replaces the process default for that block (it doesn't merge with it)."""
+    token = _scoped.set(_make(user_agent, robots, min_interval, state_dir))
     try:
         yield _scoped.get()
     finally:

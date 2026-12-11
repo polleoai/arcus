@@ -192,6 +192,28 @@ call site set is replaced), the headless browser (the header and
 `navigator.userAgent`, for the page and all its sub-resources) and yt-dlp. Its
 scoping is the same as the URL guard's. The agent must be printable ASCII.
 
+The same policy can make Arcus a polite crawler (both off by default):
+
+```python
+set_fetch_policy(user_agent=honest_user_agent("https://example.org/our-crawler"),
+                 robots=True, min_interval=5.0, state_dir="~/.cache/my-collector")
+```
+
+- **`robots=True`**: before every request (plain fetches, HEAD probes,
+  downloads and each redirect hop, the browser's page, and every yt-dlp
+  request), Arcus applies the site's robots.txt (RFC 9309) for your agent's
+  product token, the part before the first `/`. A disallowed URL raises
+  `RobotsDisallowedError`, a `UrlRefusedError` (exit `URL_REFUSED`), and is
+  never requested. robots.txt is fetched through the same path (guard, upstream
+  proxy and agent apply). A 4xx answer allows everything; a 5xx answer or a
+  network failure refuses the whole site. With a `state_dir` it is cached on
+  disk for a day. The browser follows redirects itself, so a page that ends on
+  a disallowed URL is refused after the fact and its text discarded.
+- **`min_interval`**: requests to one site (scheme, host and port) are at least
+  this many seconds apart, or the site's `Crawl-delay` if that is longer (capped
+  at 60 s). This needs a `state_dir`: the last request time is kept there under
+  a file lock, so separate processes take turns.
+
 ## Types reference
 
 All importable from `arcus.provider_runtime`:

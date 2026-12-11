@@ -373,7 +373,22 @@ class _GuardedRedirectHandler(urllib.request.HTTPRedirectHandler):
         hop = urljoin(req.full_url, newurl)
         _require_http(hop)
         check_url(hop, self._guard)
+        _before_request(hop)
         return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+class _RulesRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Unguarded, with robots.txt / rate limit on: each hop is checked first."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        _before_request(urljoin(req.full_url, newurl))
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def _before_request(url: str) -> None:
+    from . import fetch_rules  # imports this module
+
+    fetch_rules.before_request(url)
 
 
 def _bounded_getaddrinfo(host: str, port: int, timeout: float) -> list:
@@ -516,12 +531,19 @@ def urlopen(req: urllib.request.Request | str, timeout: float | None = None) -> 
         if isinstance(req, str):
             req = urllib.request.Request(req)
         req.add_header("User-Agent", ua)
-    if guard is None:  # unguarded: exactly the pre-0.7.1 call
-        return urllib.request.urlopen(req, **kwargs)
+    rules = fetch_policy.get_fetch_policy().rules_active
+    if guard is None:
+        if not rules:  # exactly the pre-0.7.1 call
+            return urllib.request.urlopen(req, **kwargs)
+        if isinstance(req, str):
+            req = urllib.request.Request(req)
+        _before_request(req.full_url)
+        return urllib.request.build_opener(_RulesRedirectHandler()).open(req, **kwargs)
     if isinstance(req, str):
         req = urllib.request.Request(req)
     _require_http(req.full_url)
     check_url(req.full_url, guard)
+    _before_request(req.full_url)
     if override is not None:
         resp = override(req, **kwargs)
     else:
@@ -543,7 +565,8 @@ def urlopen(req: urllib.request.Request | str, timeout: float | None = None) -> 
 
 def download(url: str, dest: str, timeout: float | None = None) -> None:
     """Guarded replacement for ``urllib.request.urlretrieve(url, dest)``."""
-    if get_url_guard() is None and fetch_policy.current_user_agent() is None:
+    policy = fetch_policy.get_fetch_policy()
+    if get_url_guard() is None and policy.user_agent is None and not policy.rules_active:
         urllib.request.urlretrieve(url, dest)  # exactly the pre-0.7.1 call
         return
     with urlopen(url, timeout=timeout) as resp, open(dest, "wb") as f:

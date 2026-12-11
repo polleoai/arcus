@@ -11,7 +11,7 @@ from typing import Any, Literal
 from yt_dlp import YoutubeDL
 from yt_dlp.utils import DownloadError
 
-from arcus.provider_runtime import fetch_policy, url_guard
+from arcus.provider_runtime import fetch_policy, fetch_rules, url_guard
 
 
 @dataclass(frozen=True)
@@ -73,15 +73,19 @@ def _opts(opts: dict[str, Any], proxy) -> dict[str, Any]:
     return url_guard.guarded_ytdlp_opts(opts, proxy) if proxy is not None else opts
 
 
-def _apply_agent(ydl: Any) -> None:
+def _apply_agent(ydl: Any) -> list:
     """With a fetch policy agent set, put it on every request the instance
     sends. yt-dlp's extractors set their own per-request User-Agent (the
     YouTube clients do), which beats the ``http_headers`` option, so the
     agent is set where requests are sent: ``ydl.urlopen``, which the
-    extractors and the downloaders all use (#38)."""
+    extractors and the downloaders all use (#38). robots.txt and the rate
+    limit (#37) are applied there too. yt-dlp wraps exceptions raised during
+    extraction, so a robots refusal is also recorded in the returned list,
+    for the caller to raise as itself (``_raise_recorded``)."""
+    refused: list = []
     ua = fetch_policy.current_user_agent()
-    if ua is None:
-        return
+    if ua is None and not fetch_policy.get_fetch_policy().rules_active:
+        return refused
     import urllib.request
 
     from yt_dlp.networking import Request
@@ -91,13 +95,26 @@ def _apply_agent(ydl: Any) -> None:
     def _urlopen(req: Any, *args: Any, **kwargs: Any) -> Any:
         if isinstance(req, str):
             req = Request(req)
-        if isinstance(req, urllib.request.Request):
-            req.add_header("User-Agent", ua)
-        else:
-            req.headers["User-Agent"] = ua
+        url = req.get_full_url() if isinstance(req, urllib.request.Request) else req.url
+        try:
+            fetch_rules.before_request(url)  # robots.txt and the rate limit (#37)
+        except fetch_rules.RobotsDisallowedError as e:
+            refused.append(e)
+            raise
+        if ua is not None:
+            if isinstance(req, urllib.request.Request):
+                req.add_header("User-Agent", ua)
+            else:
+                req.headers["User-Agent"] = ua
         return orig(req, *args, **kwargs)
 
     ydl.urlopen = _urlopen
+    return refused
+
+
+def _raise_recorded(refused: list) -> None:
+    if refused:
+        raise refused[0]
 
 
 def fetch_metadata(url: str) -> YtDlpMetadata:
@@ -111,11 +128,12 @@ def fetch_metadata(url: str) -> YtDlpMetadata:
         with _guarded(url) as (guard, proxy):
             with YoutubeDL(_opts(opts, proxy)) as ydl:
                 state = url_guard.guard_ytdlp(ydl, guard, proxy)
-                _apply_agent(ydl)
+                refused = _apply_agent(ydl)
                 try:
                     info = ydl.extract_info(url, download=False)
                 except Exception:
                     url_guard.ytdlp_refusal(state, proxy, url)  # yt-dlp wraps our refusal
+                    _raise_recorded(refused)
                     raise
                 url_guard.ytdlp_refusal(state, proxy, url)
     except DownloadError as e:
@@ -213,12 +231,14 @@ def fetch_captions(
     with _guarded(url) as (guard, proxy):
         with YoutubeDL(_opts(opts, proxy)) as ydl:
             state = url_guard.guard_ytdlp(ydl, guard, proxy)
-            _apply_agent(ydl)
+            refused = _apply_agent(ydl)
             try:
                 ydl.download([url])
             except Exception:
                 url_guard.ytdlp_refusal(state, proxy, url)
+                _raise_recorded(refused)
                 raise
+            _raise_recorded(refused)
             url_guard.ytdlp_refusal(state, proxy, url)
 
     matches = list(work_dir.glob(f"{video_id}*.vtt"))

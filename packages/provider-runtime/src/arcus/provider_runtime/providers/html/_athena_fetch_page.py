@@ -16,7 +16,7 @@ import re
 import secrets
 import sys
 
-from arcus.provider_runtime import fetch_policy, url_guard
+from arcus.provider_runtime import fetch_policy, fetch_rules, url_guard
 from arcus.provider_runtime.providers._shared.html_table import table_blocks
 from arcus.provider_runtime.providers._shared.markdown_text import break_field_seps, escape_md_text, markdown_url
 
@@ -126,6 +126,8 @@ class _GuardSession:
         self.guard = guard
         self.proxy = proxy
         self.states = []
+        self.nav_urls = []  # main-frame URLs, for robots.txt after redirects (#37)
+        self.rules_refused = []  # navigations robots.txt stopped before they were sent
 
     @property
     def launch_kwargs(self):
@@ -148,12 +150,51 @@ def _new_page(browser, session, **kwargs):
     if ua is not None:  # the caller's agent: header and navigator.userAgent (#38)
         kwargs = {**kwargs, "user_agent": ua}
     if session.guard is None:
-        return browser.new_page(**kwargs)
-    context = browser.new_context(service_workers="block", **kwargs)
-    state = url_guard.install_browser_guard(context, session.guard, session.proxy)
-    session.states.append(state)
-    state.page = context.new_page()
-    return state.page
+        page = browser.new_page(**kwargs)
+    else:
+        context = browser.new_context(service_workers="block", **kwargs)
+        state = url_guard.install_browser_guard(context, session.guard, session.proxy)
+        session.states.append(state)
+        state.page = page = context.new_page()
+    if fetch_rules.rules_active():
+        _install_rules_route(page, session)
+    if fetch_rules.robots_active():
+        page.on("framenavigated",
+                lambda fr: session.nav_urls.append(fr.url) if fr.parent_frame is None else None)
+    return page
+
+
+def _install_rules_route(page, session):
+    """robots.txt and the rate limit (#37) for every main-frame navigation
+    the page starts, before it is sent: a disallowed one is aborted (and
+    raised after the fetch), and each one takes its rate-limit turn. Other
+    requests fall through to the guard's route, if any. The browser follows
+    redirects itself, so a redirect's target is checked after the fact
+    (``_check_navigations``).
+
+    Playwright runs route handlers in its own greenlet, which has its own
+    contextvars context, so the caller's policy and guard scopes are captured
+    here and the check runs in a copy of them."""
+    import contextvars
+    captured = contextvars.copy_context()
+
+    def handler(route, request):
+        main = request.is_navigation_request()
+        if main:
+            try:
+                main = request.frame.parent_frame is None
+            except Exception:  # noqa: BLE001 — frame unknown: check it anyway (fail closed)
+                main = True
+        if main:
+            try:
+                captured.copy().run(fetch_rules.before_request, request.url)
+            except fetch_rules.RobotsDisallowedError as e:
+                session.rules_refused.append(e)
+                route.abort("blockedbyclient")
+                return
+        route.fallback()
+
+    page.route("**/*", handler)
 
 
 def _set_agent(page, default_ua):
@@ -172,8 +213,16 @@ def _run_guarded(fn, url, *args):
     the fetch code itself would have swallowed the failure.
     """
     guard, override, upstream = url_guard._snapshot()
+    # robots.txt up front (no browser for a disallowed page); the page's own
+    # rate-limit turn is taken by the navigation route, when it is sent.
+    fetch_rules.check_robots(url)
     if guard is None:
-        return fn(url, _GuardSession(), *args)
+        session = _GuardSession()
+        try:
+            result = fn(url, session, *args)
+        finally:
+            _check_navigations(session)
+        return result
     url_guard.check_url(url, guard)
     with url_guard.GuardProxy(guard, upstream=upstream) as proxy:
         session = _GuardSession(guard, proxy)
@@ -185,12 +234,25 @@ def _run_guarded(fn, url, *args):
                     s.raise_if_refused(url)
                 if proxy.failed:
                     raise url_guard.UrlRefusedError(url, "guard proxy stopped during the fetch")
+                _check_navigations(session)
                 raise
         for s in session.states:
             s.raise_if_refused(url)
         if proxy.failed:
             raise url_guard.UrlRefusedError(url, "guard proxy stopped during the fetch")
+        _check_navigations(session)
     return result
+
+
+def _check_navigations(session):
+    """robots.txt for every page the browser ended up on (it follows
+    redirects itself): a disallowed one refuses the fetch after the fact.
+    A navigation the route stopped before it was sent is raised first."""
+    if session.rules_refused:
+        raise session.rules_refused[0]
+    for nav in session.nav_urls:
+        if nav.startswith(("http://", "https://")):
+            fetch_rules.check_robots(nav)
 
 
 def _is_x_url(url):
