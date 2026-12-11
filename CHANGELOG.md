@@ -7,6 +7,11 @@ semver (no leading `v`) to match the release-tag convention.
 ## [Unreleased]
 
 ### Fixed
+- **Hostile link text can no longer stall a capture.** Text with a long run of
+  `[` or `[a](b` and no closing bracket made the link and image patterns
+  rescan the rest of the page from every opening bracket, so a large page
+  could take hours: in text-only mode, when resolving relative links, and for
+  image lines in PDF output. Each is now one pass over the text.
 - **Tables on web pages keep their rows and columns.** A table used to come
   out as its cells run together ("NameScoreA1B2"): the data was in the capture
   but unreadable. A data table is now a Markdown pipe table: the header is the

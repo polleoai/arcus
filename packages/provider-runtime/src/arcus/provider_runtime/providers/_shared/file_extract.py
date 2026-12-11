@@ -310,7 +310,10 @@ def _extract_pdf(filepath, image_dir=None):
     return out
 
 
-_IMG_LINE = re.compile(r'!\[[^\]]*\]\(([^)\s]+)\)')
+# Alt text stops at a bracket and the path at an unbalanced parenthesis, so
+# a long line of "![" with no closer is scanned once (linear), not rescanned
+# from every opener.
+_IMG_LINE = re.compile(r'!\[[^\[\]]*\]\(((?:[^()\[\]\s]|\([^()\s]*\))+)\)')
 
 
 def _strip_figure_tokens(text):
