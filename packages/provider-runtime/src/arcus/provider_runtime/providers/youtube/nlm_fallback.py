@@ -59,7 +59,11 @@ def _run_nlm(args: list[str], timeout: int | None = None) -> tuple[str, str, int
     """Run `nlm <args...>` with argv list (no shell). Returns (stdout, stderr, returncode).
 
     stdin is closed so a confirmation prompt fails instead of blocking; a
-    missing binary is NlmUnavailableError and a timeout NlmError."""
+    missing binary is NlmUnavailableError and a timeout NlmError. Refused in
+    text-only mode: NotebookLM fetches the URL itself (#39)."""
+    from arcus.provider_runtime import fetch_rules
+
+    fetch_rules.refuse_in_text_only("nlm:" + " ".join(args[:2]), "NotebookLM (nlm)")
     try:
         proc = subprocess.run(
             ["nlm", *args],

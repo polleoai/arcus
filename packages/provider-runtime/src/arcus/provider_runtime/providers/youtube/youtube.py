@@ -8,7 +8,7 @@ from pathlib import Path
 from arcus.provider_runtime.providers._shared import markdown_text as _mt
 from arcus.provider_runtime.log import now_iso
 from arcus.provider_runtime.provider_interface import ExtractionContext
-from arcus.provider_runtime import url_guard
+from arcus.provider_runtime import fetch_rules, url_guard
 from arcus.provider_runtime.slug import disambiguate, make_slug
 from arcus.provider_runtime.types import (
     EXIT_CODES,
@@ -46,7 +46,10 @@ _METADATA_CACHE: dict[str, "object"] = {}
 
 
 def _cached_fetch_metadata(url: str):
-    """Wraps ytdlp_adapter.fetch_metadata with a per-process URL cache."""
+    """Wraps ytdlp_adapter.fetch_metadata with a per-process URL cache.
+    Text-only mode refuses first, cache hit or not: a hit would otherwise
+    lead to the NotebookLM fallback (#39)."""
+    fetch_rules.refuse_in_text_only(url, "the video provider (yt-dlp, NotebookLM)")
     cached = _METADATA_CACHE.get(url)
     if cached is not None:
         return cached

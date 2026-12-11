@@ -82,6 +82,15 @@ semver (no leading `v`) to match the release-tag convention.
   `URL_REFUSED` without requesting it. `min_interval=` (with `state_dir=`)
   keeps requests to one site that many seconds apart, or the site's
   Crawl-delay if longer, across processes.
+- **A text-only mode.** `set_fetch_policy(text_only=True)` never starts a
+  browser, runs page JavaScript, uses yt-dlp or downloads a file. A web page is
+  read from its static HTML with the same cleanup as a browser capture, and
+  its images are listed but not fetched. A page that needs JavaScript, a
+  response that isn't text, and anything that would need the browser or a
+  download are refused with `URL_REFUSED`, never returned empty. With an
+  upstream proxy and robots.txt both on, the browser and yt-dlp are refused
+  unless `allow_browser=True`, because they check redirects only after the
+  request.
 
 ## [0.12.0] — 2026-12-03
 

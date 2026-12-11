@@ -10,6 +10,13 @@ with or without a URL guard:
   apart (or the site's Crawl-delay, if longer). Both are enforced in
   :mod:`arcus.provider_runtime.fetch_rules`; the rate limit and the robots
   cache live in ``state_dir``, so they hold across processes.
+- ``text_only``: no browser, no page JavaScript, no yt-dlp and no file
+  downloads; a web page is read from its static HTML (see
+  :class:`~arcus.provider_runtime.fetch_rules.TextOnlyRefusal`).
+- ``allow_browser``: with an upstream proxy (gate mode) and ``robots`` both on,
+  the browser and yt-dlp are refused, because they follow redirects
+  themselves and robots.txt can only catch a disallowed redirect after the
+  request. ``allow_browser=True`` accepts that; ``text_only=True`` avoids it.
 - ``user_agent``: the exact User-Agent of every request. That covers urllib
   fetches, HEAD probes and downloads with their redirect hops (replacing any
   agent a call site sets), the headless browser (the header and
@@ -50,6 +57,8 @@ class FetchPolicy:
     robots: bool = False
     min_interval: float = 0.0
     state_dir: str | None = None
+    text_only: bool = False
+    allow_browser: bool = False
 
     @property
     def rules_active(self) -> bool:
@@ -68,7 +77,8 @@ def _check_user_agent(ua: str | None) -> str | None:
 
 
 def _make(user_agent: str | None = None, robots: bool = False, min_interval: float = 0.0,
-          state_dir: Any = None) -> FetchPolicy:
+          state_dir: Any = None, text_only: bool = False,
+          allow_browser: bool = False) -> FetchPolicy:
     try:
         interval = float(min_interval)
     except (TypeError, ValueError):
@@ -80,7 +90,8 @@ def _make(user_agent: str | None = None, robots: bool = False, min_interval: flo
                          "outlive one process to space requests across processes")
     return FetchPolicy(user_agent=_check_user_agent(user_agent), robots=bool(robots),
                        min_interval=interval,
-                       state_dir=None if state_dir is None else os.fspath(state_dir))
+                       state_dir=None if state_dir is None else os.fspath(state_dir),
+                       text_only=bool(text_only), allow_browser=bool(allow_browser))
 
 
 _lock = threading.Lock()
@@ -90,20 +101,24 @@ _scoped: contextvars.ContextVar[FetchPolicy | None] = contextvars.ContextVar(
 
 
 def set_fetch_policy(*, user_agent: str | None = None, robots: bool = False,
-                     min_interval: float = 0.0, state_dir: Any = None) -> None:
+                     min_interval: float = 0.0, state_dir: Any = None,
+                     text_only: bool = False, allow_browser: bool = False) -> None:
     """Set the process-wide default policy. No arguments restores the default."""
     global _default
-    policy = _make(user_agent, robots, min_interval, state_dir)
+    policy = _make(user_agent, robots, min_interval, state_dir, text_only, allow_browser)
     with _lock:
         _default = policy
 
 
 @contextlib.contextmanager
 def using_fetch_policy(*, user_agent: str | None = None, robots: bool = False,
-                       min_interval: float = 0.0, state_dir: Any = None) -> Iterator[FetchPolicy]:
+                       min_interval: float = 0.0, state_dir: Any = None,
+                       text_only: bool = False,
+                       allow_browser: bool = False) -> Iterator[FetchPolicy]:
     """Scope a policy to a ``with`` block in the current thread / async task.
     It replaces the process default for that block (it doesn't merge with it)."""
-    token = _scoped.set(_make(user_agent, robots, min_interval, state_dir))
+    token = _scoped.set(_make(user_agent, robots, min_interval, state_dir, text_only,
+                              allow_browser))
     try:
         yield _scoped.get()
     finally:

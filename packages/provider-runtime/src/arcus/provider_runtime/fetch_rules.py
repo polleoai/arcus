@@ -49,8 +49,9 @@ from urllib.parse import urlsplit
 from . import fetch_policy, url_guard
 from .url_guard import UrlRefusedError
 
-__all__ = ["RobotsDisallowedError", "RobotsRules", "before_request", "check_robots",
-           "parse_robots"]
+__all__ = ["NeedsJavaScriptError", "NotTextError", "RobotsDisallowedError", "RobotsRules",
+           "TextOnlyRefusal", "before_request", "check_robots", "parse_robots",
+           "refuse_in_text_only"]
 
 ROBOTS_MAX_BYTES = 500 * 1024
 ROBOTS_TTL = 24 * 3600.0
@@ -64,6 +65,46 @@ class RobotsDisallowedError(UrlRefusedError):
 
     def __init__(self, url: str, reason: str = "disallowed by robots.txt") -> None:
         super().__init__(url, reason)
+
+
+class TextOnlyRefusal(UrlRefusedError):
+    """Text-only mode (``set_fetch_policy(text_only=True)``) can't fetch this:
+    it would need the browser, yt-dlp or a file download."""
+
+
+class NeedsJavaScriptError(TextOnlyRefusal):
+    """Text-only mode: the page's static HTML has (almost) no text; it needs
+    JavaScript, so it is skipped rather than rendered."""
+
+    def __init__(self, url: str, reason: str = "the page needs JavaScript; skipped in text-only mode") -> None:
+        super().__init__(url, reason)
+
+
+class NotTextError(TextOnlyRefusal):
+    """Text-only mode: the response is not a text page (or is too large)."""
+
+
+def text_only() -> bool:
+    return fetch_policy.get_fetch_policy().text_only
+
+
+def refuse_browser_in_gate_mode(url: str, what: str) -> None:
+    """With an upstream proxy and robots.txt both on, refuse a fetcher that
+    follows redirects itself (the browser, yt-dlp): robots.txt could only
+    catch a redirect to a disallowed URL after it was requested. The caller
+    can accept that with ``allow_browser=True``."""
+    policy = fetch_policy.get_fetch_policy()
+    if policy.robots and not policy.allow_browser and url_guard._current_upstream() is not None:
+        raise TextOnlyRefusal(
+            url, f"{what} is refused with an upstream proxy and robots.txt on (it checks "
+                 "redirects only after the request): use text_only=True, or "
+                 "allow_browser=True to accept that")
+
+
+def refuse_in_text_only(url: str, what: str) -> None:
+    """Raise TextOnlyRefusal when text-only mode is on: ``what`` can't run."""
+    if text_only():
+        raise TextOnlyRefusal(url, f"{what} is not used in text-only mode")
 
 
 # ── parsing ─────────────────────────────────────────────────────────────────
