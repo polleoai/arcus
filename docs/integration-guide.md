@@ -146,6 +146,21 @@ with using_url_guard(my_policy):
   calls it with `scheme://<ip>:<port>/` for each address a hostname resolves to
   (IPv6 in brackets), and connects only to addresses that pass. A
   hostname-allowlist guard must also allow the addresses its hostnames resolve to.
+  (Not in gate mode, below.)
+- **Through your own egress proxy (gate mode, optional):**
+  `set_url_guard(policy, upstream_proxy="http://job:TOKEN@127.0.0.1:8899")`
+  (or the same argument to `using_url_guard`) sends every connection Arcus
+  makes under the guard as an HTTP CONNECT tunnel through your forward proxy,
+  with Basic proxy auth. That covers plain fetches, redirect hops, and the
+  headless browser and yt-dlp with all their sub-requests. Arcus then never
+  resolves a target name itself, so no lookup leaves the machine outside your
+  proxy. Your guard still sees every URL by name but no IP addresses, so the
+  proxy must apply the address policy (refuse private, loopback and link-local
+  results after its own lookup). A 403 from the proxy becomes `URL_REFUSED`. An
+  unreachable proxy, or any other answer, fails the fetch, and Arcus never
+  falls back to a direct connection. The token never appears in an error. It
+  must be set explicitly: `HTTP(S)_PROXY` and system proxy settings stay
+  ignored under a guard. It can't be combined with `urlopen=`.
 - **Scoping:** `set_url_guard` is the process default; `using_url_guard` applies
   to the current thread / async task only. Each fetch keeps the guard it started
   with. New threads and **thread-pool workers do not inherit a

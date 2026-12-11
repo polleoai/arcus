@@ -28,6 +28,16 @@ resolved to. A hostname-allowlist guard must therefore also allow the
 addresses its hostnames resolve to (e.g. allow any IP-literal URL that its
 address policy accepts).
 
+Gate mode (``upstream_proxy=`` on :func:`set_url_guard` / :func:`using_url_guard`):
+every connection is an HTTP CONNECT tunnel through the caller's own forward
+proxy, with its proxy auth, and arcus never resolves a target name itself, so
+no lookup leaves the machine outside the proxy. The guard still sees every URL
+and redirect hop by name, but no IP-literal URLs: the proxy resolves and
+enforces the address policy. A proxy that refuses (403) gives
+:class:`UrlRefusedError`; one that is unreachable or answers otherwise fails the
+fetch (:class:`UpstreamProxyError`). There is never a direct fallback.
+Environment and system proxy settings stay ignored.
+
 Scoping: ``set_url_guard()`` sets the process default; ``using_url_guard()``
 overrides it for the current thread / async task only (a ContextVar), so
 overlapping scopes in other threads never affect each other. Every fetch
@@ -54,11 +64,14 @@ unproxied.
 
 from __future__ import annotations
 
+import base64
 import contextlib
 import contextvars
 import functools
+import hmac
 import http.client
 import os
+import secrets
 import selectors
 import shutil
 import socket
@@ -68,13 +81,14 @@ import urllib.request
 import warnings
 from collections.abc import Callable, Iterator
 from typing import Any
-from urllib.parse import urljoin, urlsplit
+from urllib.parse import unquote, urljoin, urlsplit
 
 UrlGuard = Callable[[str], None]
 UrlOpen = Callable[..., Any]
 
 __all__ = [
     "GuardProxy",
+    "UpstreamProxyError",
     "UrlGuard",
     "UrlRefusedError",
     "check_url",
@@ -102,22 +116,150 @@ class UrlRefusedError(Exception):
 # ── guard registry ──────────────────────────────────────────────────────────
 
 _lock = threading.Lock()
-_default: tuple[UrlGuard | None, UrlOpen | None] = (None, None)
+_default: tuple[UrlGuard | None, UrlOpen | None, Any] = (None, None, None)
 _UNSET = object()
 _scoped: contextvars.ContextVar[Any] = contextvars.ContextVar("arcus_url_guard", default=_UNSET)
 
 
-def set_url_guard(guard: UrlGuard | None, *, urlopen: UrlOpen | None = None) -> None:
+# ── upstream proxy (an egress gate) ─────────────────────────────────────────
+
+class UpstreamProxyError(OSError):
+    """The caller's upstream proxy could not be used for a connection
+    (unreachable, a non-200 answer to CONNECT other than a refusal, a
+    malformed answer). The fetch fails; it never connects directly."""
+
+
+class _Upstream:
+    """A parsed upstream proxy. Its credentials are never part of a message."""
+
+    __slots__ = ("host", "port", "auth")
+
+    def __init__(self, host: str, port: int, auth: str | None) -> None:
+        self.host, self.port, self.auth = host, port, auth
+
+    @property
+    def display(self) -> str:
+        return f"{_host_for_url(self.host)}:{self.port}"
+
+    def __repr__(self) -> str:
+        return f"<upstream proxy {self.display}>"
+
+
+def _parse_upstream(value: Any) -> _Upstream | None:
+    """None, an ``_Upstream``, or ``http://[user[:password]@]host:port``. The
+    value itself is never echoed in an error (it may hold a token)."""
+    if value is None or isinstance(value, _Upstream):
+        return value
+    if not isinstance(value, str):
+        raise ValueError("upstream_proxy must be an http://host:port URL")
+    try:
+        sp = urlsplit(value)
+        host, port = sp.hostname, sp.port
+    except ValueError:
+        raise ValueError("upstream_proxy is not a valid URL") from None
+    if sp.scheme.lower() != "http":
+        raise ValueError("upstream_proxy must use http:// (an HTTP CONNECT proxy)")
+    if not host or not port:
+        raise ValueError("upstream_proxy needs a host and a port")
+    if sp.path not in ("", "/") or sp.query or sp.fragment:
+        raise ValueError("upstream_proxy must be just http://[user:token@]host:port")
+    auth = None
+    if sp.username is not None:
+        cred = f"{unquote(sp.username)}:{unquote(sp.password or '')}"
+        auth = "Basic " + base64.b64encode(cred.encode("utf-8")).decode("ascii")
+    return _Upstream(host, port, auth)
+
+
+def _make_state(guard: UrlGuard | None, urlopen: UrlOpen | None,
+                upstream_proxy: Any) -> tuple[UrlGuard | None, UrlOpen | None, Any]:
+    up = _parse_upstream(upstream_proxy)
+    if up is not None and guard is None:
+        raise ValueError("upstream_proxy needs a URL guard")
+    if up is not None and urlopen is not None:
+        raise ValueError("upstream_proxy is used by arcus's own opener; "
+                         "it cannot be combined with a urlopen override")
+    return (guard, urlopen if guard is not None else None, up)
+
+
+def _safe_host(host: str) -> bool:
+    """A host name or IP literal made only of the characters one can hold
+    (letters, digits, ``.``, ``-``, ``_``, and ``:``/``%`` for IPv6): no whitespace,
+    control or non-ASCII character can reach a request line or the guard,
+    which may read such a name differently (``urlsplit`` drops CR/LF/tab)."""
+    if not host or ("%" in host and ":" not in host):  # % only as an IPv6 zone
+        return False
+    return all(c.isascii() and (c.isalnum() or c in ".-_:%") for c in host)
+
+
+def _tunnel(up: _Upstream, host: str, port: int, timeout: float, url: str,
+            io_timeout: Any = None) -> socket.socket:
+    """A socket to ``host:port`` through the upstream proxy (HTTP CONNECT,
+    with its proxy auth). The target is named, not an address: the proxy
+    applies its own policy and resolution. 403 from the proxy raises
+    :class:`UrlRefusedError`; anything else that is not 200 raises
+    :class:`UpstreamProxyError`. The proxy's own address is configuration,
+    so it is not passed to the guard. ``timeout`` bounds the connect and the
+    CONNECT exchange; the returned socket gets ``io_timeout`` (None = blocking)."""
+    if not _safe_host(host):
+        raise UpstreamProxyError(f"refusing to CONNECT to a malformed host {host!r}")
+    target = f"{_host_for_url(host)}:{port}"
+    try:
+        s = socket.create_connection((up.host, up.port), timeout=timeout)
+    except OSError as e:
+        raise UpstreamProxyError(
+            f"upstream proxy {up.display} unreachable: {type(e).__name__}: {e.strerror or e}"
+        ) from None
+    try:
+        s.settimeout(timeout)
+        head = f"CONNECT {target} HTTP/1.1\r\nHost: {target}\r\n"
+        if up.auth:
+            head += f"Proxy-Authorization: {up.auth}\r\n"
+        s.sendall((head + "\r\n").encode("latin-1"))
+        buf = b""
+        while b"\r\n\r\n" not in buf:
+            if len(buf) > 65536:
+                raise UpstreamProxyError(f"upstream proxy {up.display}: answer too long")
+            chunk = s.recv(4096)
+            if not chunk:
+                raise UpstreamProxyError(
+                    f"upstream proxy {up.display} closed the connection to CONNECT {target}")
+            buf += chunk
+        status_line, _, _ = buf.partition(b"\r\n")
+        parts = status_line.decode("latin-1").split(" ", 2)
+        code = parts[1] if len(parts) >= 2 and parts[0].startswith("HTTP/") else ""
+        if code == "403":
+            raise UrlRefusedError(url, f"refused by the upstream proxy {up.display} (403)")
+        if code != "200":
+            raise UpstreamProxyError(
+                f"upstream proxy {up.display} answered {code or 'garbage'} to CONNECT {target}")
+        if not buf.endswith(b"\r\n\r\n") or buf.count(b"\r\n\r\n") != 1:
+            raise UpstreamProxyError(
+                f"upstream proxy {up.display} sent data before the tunnel was used")
+        s.settimeout(io_timeout)
+        return s
+    except BaseException:
+        s.close()
+        raise
+
+
+def set_url_guard(guard: UrlGuard | None, *, urlopen: UrlOpen | None = None,
+                  upstream_proxy: str | None = None) -> None:
     """Install (or, with ``None``, remove) the process-wide default URL guard.
 
     ``urlopen`` optionally replaces arcus's own urllib opener for the plain
     HTTP paths (e.g. one that pins the address the policy approved). It must
     accept ``(request, timeout=...)`` like ``urllib.request.urlopen``; it then
     owns redirect-hop checks (arcus still checks the initial and final URLs).
+
+    ``upstream_proxy`` (``"http://user:token@host:port"``) sends every guarded
+    connection through the caller's own forward proxy, e.g. an egress gate:
+    see :func:`_tunnel`. It is only ever taken from here, never from the
+    environment, and needs a guard and arcus's own opener.
     """
     global _default
+    state = _make_state(guard, urlopen, upstream_proxy)
     with _lock:
-        _default = (guard, urlopen if guard is not None else None)
+        _default = state
 
 
 _active_scopes = 0  # using_url_guard blocks currently open, in any thread
@@ -125,6 +267,16 @@ _warned_unscoped_worker = False
 
 
 def _current() -> tuple[UrlGuard | None, UrlOpen | None]:
+    return _snapshot()[:2]
+
+
+def _current_upstream() -> Any:
+    """The upstream proxy in effect (an internal :class:`_Upstream`), or None."""
+    return _snapshot()[2]
+
+
+def _snapshot() -> tuple[UrlGuard | None, UrlOpen | None, Any]:
+    """(guard, urlopen override, upstream proxy) in effect, taken together."""
     global _warned_unscoped_worker
     scoped = _scoped.get()
     cur = _default if scoped is _UNSET else scoped
@@ -147,15 +299,17 @@ def get_url_guard() -> UrlGuard | None:
 
 
 @contextlib.contextmanager
-def using_url_guard(guard: UrlGuard | None, *, urlopen: UrlOpen | None = None) -> Iterator[None]:
+def using_url_guard(guard: UrlGuard | None, *, urlopen: UrlOpen | None = None,
+                    upstream_proxy: Any = None) -> Iterator[None]:
     """Scope a guard to a ``with`` block in the current thread / async task.
 
     Other threads keep their own scope (or the process default); a thread
     started inside the block does NOT inherit it unless run in a copied
-    context (``contextvars.copy_context().run``).
+    context (``contextvars.copy_context().run``). ``upstream_proxy`` is as for
+    :func:`set_url_guard`.
     """
     global _active_scopes
-    token = _scoped.set((guard, urlopen if guard is not None else None))
+    token = _scoped.set(_make_state(guard, urlopen, upstream_proxy))
     if guard is not None:
         with _lock:
             _active_scopes += 1
@@ -259,15 +413,37 @@ def _checked_addresses(scheme: str, host: str, port: int, guard: UrlGuard,
 _DNS_TIMEOUT = 10.0
 
 
-def _pinned_create_connection(scheme: str, guard: UrlGuard) -> Callable[..., socket.socket]:
+def _pinned_create_connection(scheme: str, guard: UrlGuard,
+                              upstream: Any = None) -> Callable[..., socket.socket]:
     """A ``socket.create_connection`` for http.client that connects only to
-    checked addresses of the host — never re-resolved."""
+    checked addresses of the host — never re-resolved. With an upstream proxy
+    the addresses are still checked, and the connection is a tunnel through
+    the upstream instead (never a direct one)."""
     def create(address: tuple[str, int], timeout: Any = socket._GLOBAL_DEFAULT_TIMEOUT,
                source_address: Any = None, *args: Any, **kwargs: Any) -> socket.socket:
         host, port = address
         numeric = isinstance(timeout, (int, float))
         dns_timeout = timeout if numeric and timeout else _DNS_TIMEOUT
         last: OSError | None = None
+        if upstream is not None:
+            # Gate mode: the name is never resolved here (a local lookup would
+            # leak the target past the gate). The guard has checked the URL by
+            # name; the gate resolves it and applies its own address policy.
+            if numeric:
+                io_timeout = timeout
+            elif timeout is socket._GLOBAL_DEFAULT_TIMEOUT:
+                io_timeout = socket.getdefaulttimeout()
+            else:
+                io_timeout = None
+            # The guard read the URL; check the exact host http.client will
+            # tunnel to as well, so the two readings can't differ.
+            target_url = f"{scheme}://{_host_for_url(host)}:{port}/"
+            check_url(target_url, guard)
+            s = _tunnel(upstream, host, port, dns_timeout, target_url, io_timeout)
+            if source_address:  # a tunnel has no local bind; refuse rather than ignore
+                s.close()
+                raise UpstreamProxyError("source_address is not supported through an upstream proxy")
+            return s
         for family, sockaddr in _checked_addresses(scheme, host, port, guard, dns_timeout):
             s = socket.socket(family, socket.SOCK_STREAM)
             try:
@@ -285,35 +461,41 @@ def _pinned_create_connection(scheme: str, guard: UrlGuard) -> Callable[..., soc
 
 
 class _PinnedHTTPConnection(http.client.HTTPConnection):
-    def __init__(self, *args: Any, arcus_guard: UrlGuard, **kwargs: Any) -> None:
+    def __init__(self, *args: Any, arcus_guard: UrlGuard, arcus_upstream: Any = None,
+                 **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
-        self._create_connection = _pinned_create_connection("http", arcus_guard)
+        self._create_connection = _pinned_create_connection("http", arcus_guard, arcus_upstream)
 
 
 class _PinnedHTTPSConnection(http.client.HTTPSConnection):
     # TCP to a checked address; HTTPSConnection.connect then wraps it with
     # server_hostname=self.host, so SNI and the certificate check use the name.
-    def __init__(self, *args: Any, arcus_guard: UrlGuard, **kwargs: Any) -> None:
+    def __init__(self, *args: Any, arcus_guard: UrlGuard, arcus_upstream: Any = None,
+                 **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
-        self._create_connection = _pinned_create_connection("https", arcus_guard)
+        self._create_connection = _pinned_create_connection("https", arcus_guard, arcus_upstream)
 
 
 class _PinnedHTTPHandler(urllib.request.HTTPHandler):
-    def __init__(self, guard: UrlGuard) -> None:
+    def __init__(self, guard: UrlGuard, upstream: Any = None) -> None:
         super().__init__()
         self._guard = guard
+        self._upstream = upstream
 
     def http_open(self, req):
-        return self.do_open(functools.partial(_PinnedHTTPConnection, arcus_guard=self._guard), req)
+        return self.do_open(functools.partial(_PinnedHTTPConnection, arcus_guard=self._guard,
+                                              arcus_upstream=self._upstream), req)
 
 
 class _PinnedHTTPSHandler(urllib.request.HTTPSHandler):
-    def __init__(self, guard: UrlGuard) -> None:
+    def __init__(self, guard: UrlGuard, upstream: Any = None) -> None:
         super().__init__()
         self._guard = guard
+        self._upstream = upstream
 
     def https_open(self, req):
-        return self.do_open(functools.partial(_PinnedHTTPSConnection, arcus_guard=self._guard),
+        return self.do_open(functools.partial(_PinnedHTTPSConnection, arcus_guard=self._guard,
+                                              arcus_upstream=self._upstream),
                             req, context=self._context)
 
 
@@ -323,7 +505,7 @@ def urlopen(req: urllib.request.Request | str, timeout: float | None = None) -> 
     Raises :class:`UrlRefusedError` on a refused URL; otherwise raises what
     urllib raises.
     """
-    guard, override = _current()  # snapshot for the whole fetch
+    guard, override, upstream = _snapshot()  # snapshot for the whole fetch
     kwargs: dict[str, Any] = {}
     if timeout is not None:
         kwargs["timeout"] = timeout
@@ -342,7 +524,8 @@ def urlopen(req: urllib.request.Request | str, timeout: float | None = None) -> 
         # address and connect only to a checked one — on every hop (#27).
         resp = urllib.request.build_opener(
             urllib.request.ProxyHandler({}), _GuardedRedirectHandler(guard),
-            _PinnedHTTPHandler(guard), _PinnedHTTPSHandler(guard)).open(req, **kwargs)
+            _PinnedHTTPHandler(guard, upstream),
+            _PinnedHTTPSHandler(guard, upstream)).open(req, **kwargs)
     try:
         check_url(resp.geturl(), guard)
     except UrlRefusedError:
@@ -470,7 +653,7 @@ def _parse_connect_target(target: str) -> tuple[str, int] | None:
         host, sep, port_s = target.rpartition(":")
         if not sep or ":" in host or "[" in host or "]" in host:
             return None
-    if not host or not port_s.isdigit() or not _valid_port(int(port_s)):
+    if not _safe_host(host) or not port_s.isdigit() or not _valid_port(int(port_s)):
         return None
     return host, int(port_s)
 
@@ -485,6 +668,9 @@ def _parse_http_target(target: str):
     except ValueError:
         return None
     if sp.scheme.lower() != "http" or not host or not _valid_port(port):
+        return None
+    if not _safe_host(host) or any(c.isspace() or ord(c) < 0x20 or ord(c) == 0x7f
+                                   for c in target):
         return None
     return sp, host, port
 
@@ -525,10 +711,27 @@ class GuardProxy:
 
     def __init__(self, guard: UrlGuard, *, max_connections: int = 64,
                  connect_timeout: float = 10.0, idle_timeout: float = 30.0,
-                 total_timeout: float = 300.0) -> None:
+                 total_timeout: float = 300.0, upstream: Any = _UNSET) -> None:
         if guard is None:
             raise ValueError("GuardProxy needs a guard")
         self.guard = guard
+        # The caller's upstream proxy (set with the guard) unless given: every
+        # checked connection is then a tunnel through it, never a direct one.
+        # A caller that took its guard snapshot elsewhere (another thread or
+        # scope) must pass upstream= from the same _snapshot(), as fetch_page
+        # and the yt-dlp adapter do.
+        self.upstream = (_current_upstream() if upstream is _UNSET
+                         else _parse_upstream(upstream))
+        # In gate mode this proxy holds the gate's credentials, so it is not
+        # open to every local process: its clients (the fetch's own browser or
+        # yt-dlp) must send this per-proxy credential (Basic proxy auth).
+        self._client_user = self._client_secret = None
+        self._client_auth = None
+        if self.upstream is not None:
+            self._client_user = "arcus"
+            self._client_secret = secrets.token_urlsafe(24)
+            self._client_auth = "Basic " + base64.b64encode(
+                f"{self._client_user}:{self._client_secret}".encode()).decode()
         self.max_connections = max_connections
         self.connect_timeout = connect_timeout  # also bounds each DNS lookup
         self.total_timeout = total_timeout  # wall-clock cap per client connection
@@ -558,7 +761,34 @@ class GuardProxy:
 
     @property
     def url(self) -> str:
+        """The proxy URL for a client, with its credential in gate mode."""
+        if self._client_secret is not None:
+            return (f"http://{self._client_user}:{self._client_secret}"
+                    f"@{self.address[0]}:{self.address[1]}")
+        return self.server
+
+    @property
+    def server(self) -> str:
+        """The proxy URL without credentials (Playwright's ``server``)."""
         return f"http://{self.address[0]}:{self.address[1]}"
+
+    @property
+    def credentials(self) -> tuple[str, str] | None:
+        """(username, password) a client must send in gate mode, else None."""
+        if self._client_secret is None:
+            return None
+        return self._client_user, self._client_secret
+
+    def _client_authorised(self, header_lines: list[str]) -> bool:
+        if self._client_auth is None:
+            return True
+        ok = False
+        for h in header_lines:
+            name, _, value = h.partition(":")
+            if name.strip().lower() == "proxy-authorization":
+                ok = hmac.compare_digest(value.strip().encode("latin-1"),
+                                         self._client_auth.encode("latin-1")) or ok
+        return ok
 
     def _shutdown(self) -> None:
         with self._mu:
@@ -640,6 +870,8 @@ class GuardProxy:
         if why:
             self._refuse(url, why, host, port)
             return None
+        if self.upstream is not None:
+            return [None]  # gate mode: never resolved here; _open tunnels by name
         infos = self._getaddrinfo(host, port)
         if not infos:
             return []
@@ -676,6 +908,27 @@ class GuardProxy:
             return s
         return None
 
+    def _open(self, addrs, host: str, port: int, url: str):
+        """(socket, "") to the checked target: a direct connection, or a tunnel
+        through the upstream proxy. (None, "refused") when the upstream
+        refused the target (recorded like a guard refusal), (None, "failed")
+        when nothing could be connected."""
+        if self.upstream is None:
+            s = self._connect(addrs)
+            return (s, "") if s is not None else (None, "failed")
+        try:
+            s = _tunnel(self.upstream, host, port, self.connect_timeout, url,
+                        self.connect_timeout)
+        except UrlRefusedError as e:
+            self._refuse(url, e.reason or "refused by the upstream proxy", host, port)
+            return None, "refused"
+        except OSError:
+            return None, "failed"
+        if not self._track(s):
+            s.close()
+            return None, "failed"
+        return s, ""
+
     def _read_head(self, client: socket.socket) -> tuple[bytes, bytes] | None:
         buf = b""
         while b"\r\n\r\n" not in buf:
@@ -705,6 +958,11 @@ class GuardProxy:
                 client.sendall(_BAD_REQUEST)
                 return
             method, target, version = parts
+            if not self._client_authorised(lines[1:]):
+                client.sendall(b"HTTP/1.1 407 Proxy Authentication Required\r\n"
+                               b"Proxy-Authenticate: Basic realm=\"arcus\"\r\n"
+                               b"Content-Length: 0\r\nConnection: close\r\n\r\n")
+                return
             if method.upper() == "CONNECT":
                 parsed = _parse_connect_target(target)
                 if parsed is None:
@@ -718,10 +976,11 @@ class GuardProxy:
                     client.sendall(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n"
                                    b"Connection: close\r\n\r\n")
                     return
-                upstream = self._connect(addrs)
+                upstream, why = self._open(addrs, host, port, url)
                 if upstream is None:
-                    client.sendall(b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\n"
-                                   b"Connection: close\r\n\r\n")
+                    client.sendall((b"HTTP/1.1 403 Forbidden" if why == "refused"
+                                    else b"HTTP/1.1 502 Bad Gateway")
+                                   + b"\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
                     return
                 client.sendall(b"HTTP/1.1 200 Connection Established\r\n\r\n")
                 if rest:
@@ -737,7 +996,7 @@ class GuardProxy:
                 addrs = self._resolve_checked("http", host, port, target)
                 if not addrs:
                     return  # close without a response: the request FAILS (no page)
-                upstream = self._connect(addrs)
+                upstream, _why = self._open(addrs, host, port, target)
                 if upstream is None:
                     return
                 headers = lines[1:]
@@ -849,7 +1108,10 @@ def guarded_launch_kwargs(proxy: GuardProxy) -> dict[str, Any]:
     The browser process also gets an environment without proxy variables, so
     nothing in the environment can add a bypass or a different proxy.
     """
-    return {"proxy": {"server": proxy.url}, "args": list(GUARDED_CHROMIUM_ARGS),
+    server: dict[str, str] = {"server": proxy.server}
+    if proxy.credentials is not None:
+        server["username"], server["password"] = proxy.credentials
+    return {"proxy": server, "args": list(GUARDED_CHROMIUM_ARGS),
             "env": clean_proxy_env()}
 
 

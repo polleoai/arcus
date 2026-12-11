@@ -59,6 +59,16 @@ semver (no leading `v`) to match the release-tag convention.
   `extractor_detail["audio"]` (`{url, kind, poster, title, caption}`, in page
   order), present only when the page has audio. Players from other sites and
   sources that are not http(s) are still left out.
+- **Guarded fetches can go through your own egress proxy.** Pass
+  `upstream_proxy="http://user:token@host:port"` with the URL guard
+  (`set_url_guard` / `using_url_guard`). Every connection is then tunnelled
+  through that proxy with Basic proxy auth: plain fetches, redirect hops, and
+  the headless browser and yt-dlp with every sub-request. Arcus resolves no
+  target names itself, and your guard sees URLs by name; the proxy does the
+  lookups and the address policy. A refusal from the proxy is `URL_REFUSED`.
+  An unreachable proxy fails the fetch, and there is no direct fallback.
+  Without the setting nothing changes, and environment proxy settings are
+  still ignored under a guard.
 
 ## [0.12.0] — 2026-12-03
 
