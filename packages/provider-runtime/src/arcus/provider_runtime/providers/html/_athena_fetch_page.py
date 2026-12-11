@@ -16,7 +16,7 @@ import re
 import secrets
 import sys
 
-from arcus.provider_runtime import url_guard
+from arcus.provider_runtime import fetch_policy, url_guard
 from arcus.provider_runtime.providers._shared.html_table import table_blocks
 from arcus.provider_runtime.providers._shared.markdown_text import break_field_seps, escape_md_text, markdown_url
 
@@ -144,6 +144,9 @@ def _new_page(browser, session, **kwargs):
     Service workers are blocked so none can bypass the route.
     Without a guard this is exactly `browser.new_page(**kwargs)`.
     """
+    ua = fetch_policy.current_user_agent()
+    if ua is not None:  # the caller's agent: header and navigator.userAgent (#38)
+        kwargs = {**kwargs, "user_agent": ua}
     if session.guard is None:
         return browser.new_page(**kwargs)
     context = browser.new_context(service_workers="block", **kwargs)
@@ -151,6 +154,12 @@ def _new_page(browser, session, **kwargs):
     session.states.append(state)
     state.page = context.new_page()
     return state.page
+
+
+def _set_agent(page, default_ua):
+    """The page's User-Agent header: the caller's (fetch policy) if set, else
+    this path's own default."""
+    page.set_extra_http_headers({"User-Agent": fetch_policy.current_user_agent() or default_ua})
 
 
 def _run_guarded(fn, url, *args):
@@ -876,7 +885,7 @@ def _fetch_x_tweet(url, _session):
     with sync_playwright() as p:
         browser = _launch_browser(p, **_session.launch_kwargs)
         page = _new_page(browser, _session, viewport={"width": 1280, "height": 1500})
-        page.set_extra_http_headers({"User-Agent": "Mozilla/5.0 (Macintosh) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36"})
+        _set_agent(page, "Mozilla/5.0 (Macintosh) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36")
         try:
             page.goto(url, wait_until="domcontentloaded", timeout=45000)
         except Exception:
@@ -1505,11 +1514,9 @@ def _fetch_page(url, _session, deep=False):
     with sync_playwright() as p:
         browser = _launch_browser(p, **_session.launch_kwargs)
         page = _new_page(browser, _session)
-        page.set_extra_http_headers({
-            "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
-                          "AppleWebKit/537.36 (KHTML, like Gecko) "
-                          "Chrome/131.0.0.0 Safari/537.36"
-        })
+        _set_agent(page, "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
+                         "AppleWebKit/537.36 (KHTML, like Gecko) "
+                         "Chrome/131.0.0.0 Safari/537.36")
 
         # X.com tweets need thread-aware extraction.
         if _is_x_url(url):

@@ -171,6 +171,27 @@ with using_url_guard(my_policy):
 - **Pair it with egress sandboxing** for network-level guarantees (see
   `providers-network.md`).
 
+### How Arcus identifies itself (fetch policy)
+
+By default each fetch path sends its own User-Agent, and some of them look like
+a desktop Chrome, because some sites serve nothing to bots. A crawler or
+collector that must identify itself honestly sets a fetch policy:
+
+```python
+from arcus.provider_runtime import honest_user_agent, set_fetch_policy, using_fetch_policy
+
+set_fetch_policy(user_agent=honest_user_agent("https://example.org/our-crawler"))
+# -> "arcus/<version> (+https://example.org/our-crawler)"; set_fetch_policy() resets
+with using_fetch_policy(user_agent="MyCollector/2.0 (+https://example.org)"):
+    ...
+```
+
+Every request then carries exactly that agent, with or without a URL guard:
+plain fetches, HEAD probes and downloads with their redirect hops (any agent a
+call site set is replaced), the headless browser (the header and
+`navigator.userAgent`, for the page and all its sub-resources) and yt-dlp. Its
+scoping is the same as the URL guard's. The agent must be printable ASCII.
+
 ## Types reference
 
 All importable from `arcus.provider_runtime`:

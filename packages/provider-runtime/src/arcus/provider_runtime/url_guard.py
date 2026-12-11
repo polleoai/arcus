@@ -83,6 +83,8 @@ from collections.abc import Callable, Iterator
 from typing import Any
 from urllib.parse import unquote, urljoin, urlsplit
 
+from . import fetch_policy
+
 UrlGuard = Callable[[str], None]
 UrlOpen = Callable[..., Any]
 
@@ -509,6 +511,11 @@ def urlopen(req: urllib.request.Request | str, timeout: float | None = None) -> 
     kwargs: dict[str, Any] = {}
     if timeout is not None:
         kwargs["timeout"] = timeout
+    ua = fetch_policy.current_user_agent()
+    if ua is not None:  # the caller's agent replaces any a call site set
+        if isinstance(req, str):
+            req = urllib.request.Request(req)
+        req.add_header("User-Agent", ua)
     if guard is None:  # unguarded: exactly the pre-0.7.1 call
         return urllib.request.urlopen(req, **kwargs)
     if isinstance(req, str):
@@ -536,8 +543,8 @@ def urlopen(req: urllib.request.Request | str, timeout: float | None = None) -> 
 
 def download(url: str, dest: str, timeout: float | None = None) -> None:
     """Guarded replacement for ``urllib.request.urlretrieve(url, dest)``."""
-    if get_url_guard() is None:  # unguarded: exactly the pre-0.7.1 call
-        urllib.request.urlretrieve(url, dest)
+    if get_url_guard() is None and fetch_policy.current_user_agent() is None:
+        urllib.request.urlretrieve(url, dest)  # exactly the pre-0.7.1 call
         return
     with urlopen(url, timeout=timeout) as resp, open(dest, "wb") as f:
         shutil.copyfileobj(resp, f)
