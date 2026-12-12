@@ -53,7 +53,9 @@ class RawFigure:
 #   1.x: **----- Start of picture text -----**<br> … **----- End of picture text -----**
 #   2.x: <!-- Start of picture text --> … <!-- End of picture text -->
 _PICTURE_TEXT = re.compile(
-    r"(?:-{3,}|<!--)\s*(start|end) of picture text\s*(?:-{3,}|-->)", re.IGNORECASE)
+    # (?<!-)…+: a dash run is tried once, from its first dash (a line of
+    # dashes was otherwise rescanned from every dash: quadratic).
+    r"(?:(?<!-)-{3,}+|<!--)\s*(start|end) of picture text\s*(?:-{3,}|-->)", re.IGNORECASE)
 
 
 def _neighbours(lines: list[str], i: int, step: int, limit: int = 6) -> list[str]:

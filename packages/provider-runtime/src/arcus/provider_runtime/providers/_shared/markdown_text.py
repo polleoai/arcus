@@ -142,7 +142,9 @@ _LINE_LEADING_SPAN = re.compile(
     r"^((?:[ \t>]|[-*+][ \t]|\d{1,9}[.)][ \t])*)(`{3,}(?=[^\n]*`))", re.M)
 # A backtick run (with the backslashes before it) or a blank line, which ends
 # a paragraph and so any code span (#26).
-_SPAN_TOKEN = re.compile(r"(\\*)(`+)|\n[ \t]*\n")
+# The lookbehind starts a match only at the first backslash of a run: without
+# it a run of backslashes with no backtick was rescanned from each one.
+_SPAN_TOKEN = re.compile(r"(?<!\\)(\\*)(`+)|\n[ \t]*\n")
 # In a code span, where escapes are not read: "[[", "]]", "][", "[]", a
 # non-http "](" / "]:", and "::" each get a zero-width space between the two.
 _CODE_PAIR = re.compile(r"[\[\]](?=[\[\]])|\](?=[(:]\s*+(?!https?://))|:(?=:)", re.I)

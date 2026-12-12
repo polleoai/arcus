@@ -631,7 +631,9 @@ def _strip_spa_chrome(text):
         # both contain the gist hash but the prefix/suffix differs by user
         # and gist. Strip by anchoring on the stable "Save"/"Clone this
         # repository" prefixes. Match with optional leading bullet/whitespace.
-        text = re.sub(r'^[-*\s]*Save [\w./]+ to your computer and use it in GitHub Desktop\.\s*$\n?',
+        # [-* \t]*, not [-*\s]*: a prefix spanning lines rescanned every
+        # run of blank and "---" lines from each line start (quadratic).
+        text = re.sub(r'^[-* \t]*Save [\w./]+ to your computer and use it in GitHub Desktop\.\s*$\n?',
                       '', text, flags=re.MULTILINE)
         text = re.sub(r'Clone this repository at <script src="[^"]+"></script>\s*\n?', '', text)
         # "Learn more about clone URLs" markdown link — appears as a
@@ -1544,7 +1546,7 @@ def _resolve_relative_urls_in_markdown(text, base_url):
     def _resolve(text):
         # Image references
         text = re.sub(
-            r'(!\[[^\]]*\]\()([^)\s]+)(\s+"[^"]*")?(\))',
+            r'(!\[[^\[\]]*\]\()((?:[^()\s]|\([^()\s]*\))+)(\s+"[^"\n]*")?(\))',  # linear: see _visible_chars
             lambda m: m.group(1) + (_abs(m.group(2)) if _is_relative(m.group(2)) else m.group(2))
                       + (m.group(3) or '') + m.group(4),
             text,
@@ -1557,7 +1559,7 @@ def _resolve_relative_urls_in_markdown(text, base_url):
             if _is_relative(url) and ('/' in url or url.startswith('.')):
                 return m.group(1) + _abs(url) + m.group(3)
             return m.group(0)
-        return re.sub(r'(\[[^\]]+\]\()([^)\s]+)(\))', _link_sub, text)
+        return re.sub(r'(\[[^\[\]]+\]\()((?:[^()\s]|\([^()\s]*\))+)(\))', _link_sub, text)
 
     # Code blocks show markdown as written, links included (#31).
     return _outside_code(text, _resolve)
@@ -1590,8 +1592,11 @@ def _decode(raw, resp):
 
 def _visible_chars(md):
     """Characters of prose in markdown: links and images reduced to their text."""
-    text = re.sub(r'!\[[^\]]*\]\([^)]*\)', ' ', md)
-    text = re.sub(r'\[([^\]]*)\]\([^)]*\)', r'\1', text)
+    # Link text stops at a bracket and a URL at an unbalanced parenthesis,
+    # so a run of "[" or "(" with no closer is one linear scan, not a rescan
+    # from every opener (quadratic on hostile text).
+    text = re.sub(r'!\[[^\[\]]*\]\((?:[^()]|\([^()]*\))*\)', ' ', md)
+    text = re.sub(r'\[([^\[\]]*)\]\((?:[^()]|\([^()]*\))*\)', r'\1', text)
     return len(re.sub(r'[\s#>*_`|-]+', '', text))
 
 
