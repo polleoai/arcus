@@ -377,7 +377,8 @@ def _strip_engagement_metrics(text):
         return text
     METRIC = re.compile(r'^[\d.,]+(K|M|B)?$')
     DATE = re.compile(r'^[A-Z][a-z]+ \d+(, \d{4})?$')
-    # Tweet timestamp footer: "7:50 AM · Apr 11, 2026" — X chrome.
+    # Tweet timestamp footer: "7:50 AM · Apr 11, 2026" — X chrome. Matched on one
+    # stripped line, never with re.M: the possessive \s*+ would eat a "\n" that $ needs.
     TIMESTAMP_FOOTER = re.compile(r'^\d+:\d+\s*[AP]M\s*·\s*[A-Z][a-z]+\s*\d++,?\s*+\d*+$')
     # X page footer copyright: "© 2026 X Corp."
     COPYRIGHT_FOOTER = re.compile(r'^©\s*20\d\d\s*X Corp\.?$')

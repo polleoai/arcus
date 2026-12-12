@@ -6,6 +6,12 @@ semver (no leading `v`) to match the release-tag convention.
 
 ## [Unreleased]
 
+### Fixed
+- **Long X posts and crafted X records can no longer slow a capture.** Three
+  cleanup steps on X posts (the timestamp footer, a trailing "…" after a link,
+  and spaces before a line break) rescanned a long run of digits, links or
+  spaces from every position; each is now one pass over the text.
+
 ## [0.13.1] — 2026-12-12
 
 Two more kinds of hostile text can no longer stall a capture for hours: a
