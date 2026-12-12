@@ -6,6 +6,8 @@ semver (no leading `v`) to match the release-tag convention.
 
 ## [Unreleased]
 
+## [0.13.0] — 2026-12-11
+
 Web pages keep more of their structure: tables, nested and numbered lists,
 code blocks, and article text that reads like a button. More embedded players
 are kept, audio included. Until now a table lost its rows and columns without
@@ -13,19 +15,12 @@ any error or warning, so a capture could look complete while its table data
 could no longer be read back. For callers who collect from the open web, Arcus
 can now send guarded fetches through your own egress proxy, identify itself
 with a User-Agent you choose, honour robots.txt and space out requests to a
-site, and read pages in a text-only mode that never starts a browser. These
+site, and read pages in a text-only mode that never starts a browser. Hostile
+page text can no longer stall a capture for hours. The new settings
 are features, hence the minor version; each new setting is off by default, and
 pages without tables, lists or these embeds give the same result as before.
 
 ### Fixed
-- **Hostile link text can no longer stall a capture.** Text with a long run of
-  `[` or `[a](b` and no closing bracket made the link and image patterns
-  rescan the rest of the page from every opening bracket, so a large page
-  could take hours: in text-only mode, when resolving relative links, and for
-  image lines in PDF output. The same held for a run of horizontal rules on
-  any web page, backslashes in a Markdown file, a line of dashes near a PDF
-  figure, an unclosed `<title>` in a slide deck, and a run of `<` in captions
-  or an EPUB chapter. Each is now one pass over the text.
 - **Tables on web pages keep their rows and columns.** A table used to come
   out as its cells run together ("NameScoreA1B2"), silently: no error or
   warning, and the cell boundaries could not be recovered from the capture. A
@@ -70,6 +65,14 @@ pages without tables, lists or these embeds give the same result as before.
   jar is on the shelf." became "The ". Now only a line that is nothing but a
   sign-in or cookie button label ("Sign in", "Accept all cookies") is left
   out.
+- **Hostile page text can no longer stall a capture.** Text with a long run of
+  `[` or `[a](b` and no closing bracket made the link and image patterns
+  rescan the rest of the page from every opening bracket, so a large page
+  could take hours: in text-only mode, when resolving relative links, and for
+  image lines in PDF output. The same held for a run of horizontal rules on
+  any web page, backslashes in a Markdown file, a line of dashes near a PDF
+  figure, an unclosed `<title>` in a slide deck, and a run of `<` in captions
+  or an EPUB chapter. Each is now one pass over the text.
 
 ### Added
 - **More embedded media is kept.** Videos from Wistia, Dailymotion, Twitch and
