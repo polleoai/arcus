@@ -593,7 +593,11 @@ def _entry_index(name):
     mis-numbering locators for documents with 10+ slides/sheets (R5). Sort
     by this numeric key instead. Returns 0 for names with no trailing index."""
     m = _ENTRY_NUM.search(name)
-    return int(m.group(1)) if m else 0
+    if not m:
+        return 0
+    # int() refuses more than 4300 digits (ValueError); no real part has such a
+    # number, so a name that long sorts after every other
+    return int(m.group(1)) if len(m.group(1)) <= 4000 else float("inf")
 
 
 _REL_NS = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
