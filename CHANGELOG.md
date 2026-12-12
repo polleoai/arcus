@@ -6,6 +6,13 @@ semver (no leading `v`) to match the release-tag convention.
 
 ## [Unreleased]
 
+## [0.13.1] — 2026-12-12
+
+Two more kinds of hostile text can no longer stall a capture for hours: a
+run of backticks in a Markdown file, and runs of blank lines around the page
+footer of an X post. A fix-only release: output is unchanged for every other
+input.
+
 ### Fixed
 - **A run of backticks in a Markdown file can no longer stall a capture.** The
   guard for inline Dataview queries rescanned a long run of `` ` `` from every
