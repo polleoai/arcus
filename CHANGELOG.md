@@ -6,6 +6,11 @@ semver (no leading `v`) to match the release-tag convention.
 
 ## [Unreleased]
 
+### Fixed
+- **A run of backticks in a Markdown file can no longer stall a capture.** The
+  guard for inline Dataview queries rescanned a long run of `` ` `` from every
+  backtick (hours on a large file); it is now one pass over the text.
+
 ## [0.13.0] — 2026-12-11
 
 Web pages keep more of their structure: tables, nested and numbered lists,
