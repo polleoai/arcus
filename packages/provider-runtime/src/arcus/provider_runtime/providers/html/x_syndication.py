@@ -121,7 +121,7 @@ def parse(d: dict, tid: str) -> dict:
     user = d.get("user") or {}
     created = d.get("created_at") or ""
     return {
-        "text": re.sub(r"[ \t]+\n", "\n", text).strip(),
+        "text": re.sub(r"(?<![ \t])[ \t]++\n", "\n", text).strip(),  # once per run
         "images": images,
         "author": f"@{user['screen_name']}" if user.get("screen_name") else None,
         "posted": created[:10] if re.match(r"\d{4}-\d{2}-\d{2}", created) else None,

@@ -378,7 +378,7 @@ def _strip_engagement_metrics(text):
     METRIC = re.compile(r'^[\d.,]+(K|M|B)?$')
     DATE = re.compile(r'^[A-Z][a-z]+ \d+(, \d{4})?$')
     # Tweet timestamp footer: "7:50 AM · Apr 11, 2026" — X chrome.
-    TIMESTAMP_FOOTER = re.compile(r'^\d+:\d+\s*[AP]M\s*·\s*[A-Z][a-z]+\s*\d+,?\s*\d*$')
+    TIMESTAMP_FOOTER = re.compile(r'^\d+:\d+\s*[AP]M\s*·\s*[A-Z][a-z]+\s*\d++,?\s*+\d*+$')
     # X page footer copyright: "© 2026 X Corp."
     COPYRIGHT_FOOTER = re.compile(r'^©\s*20\d\d\s*X Corp\.?$')
     KEYWORDS = {
@@ -1411,8 +1411,18 @@ def _reconstruct_broken_urls(text):
         return scheme + ''.join(clean)
     text = pattern.sub(collapse, text)
     # Drop trailing ellipsis right after a URL.
-    text = re.sub(r'(https?://\S+)…', r'\1', text)
-    return text
+    # (the last "…" of a URL's run, past its first character): one pass per
+    # run, where "(https?://\S+)…" rescanned the rest from every "http://"
+    return _URL_RUN.sub(_drop_url_ellipsis, text)
+
+
+_URL_RUN = re.compile(r'https?://\S++')
+
+
+def _drop_url_ellipsis(m):
+    url = m.group(0)
+    i = url.rfind('…')
+    return url[:i] + url[i + 1:] if i > url.index('//') + 2 else url
 
 
 # The rendered DOM, including open shadow roots: web components (MDN's code
