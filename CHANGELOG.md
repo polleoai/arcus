@@ -6,6 +6,12 @@ semver (no leading `v`) to match the release-tag convention.
 
 ## [Unreleased]
 
+### Fixed
+- **Hostile text on an X page can no longer stall a capture.** When a post
+  is read from the page body, a long run of blank lines after "Privacy Policy"
+  or before "Sign up with Apple" made the page-chrome cut rescan the run
+  (hours on a large page); it is now one pass over the text.
+
 ## [0.13.0] — 2026-12-11
 
 Web pages keep more of their structure: tables, nested and numbered lists,
