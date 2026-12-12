@@ -6,18 +6,13 @@ semver (no leading `v`) to match the release-tag convention.
 
 ## [Unreleased]
 
-### Fixed
-- **Long X posts and crafted X records can no longer slow a capture.** Three
-  cleanup steps on X posts (the timestamp footer, a trailing "…" after a link,
-  and spaces before a line break) rescanned a long run of digits, links or
-  spaces from every position; each is now one pass over the text.
-
 ## [0.13.1] — 2026-12-12
 
 Two more kinds of hostile text can no longer stall a capture for hours: a
 run of backticks in a Markdown file, and runs of blank lines around the page
-footer of an X post. A fix-only release: output is unchanged for every other
-input.
+footer of an X post. Three smaller cleanup steps on X posts no longer slow
+down on long or crafted posts. A fix-only release: output is unchanged for
+every other input.
 
 ### Fixed
 - **A run of backticks in a Markdown file can no longer stall a capture.** The
@@ -27,6 +22,10 @@ input.
   is read from the page body, a long run of blank lines after "Privacy Policy"
   or before "Sign up with Apple" made the page-chrome cut rescan the run
   (hours on a large page); it is now one pass over the text.
+- **Long X posts and crafted X records can no longer slow a capture.** Three
+  cleanup steps on X posts (the timestamp footer, a trailing "…" after a link,
+  and spaces before a line break) rescanned a long run of digits, links or
+  spaces from every position; each is now one pass over the text.
 
 ## [0.13.0] — 2026-12-11
 
