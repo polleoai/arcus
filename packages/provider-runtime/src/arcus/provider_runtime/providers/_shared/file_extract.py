@@ -313,6 +313,8 @@ def _extract_pdf(filepath, image_dir=None):
 # Alt text stops at a bracket and the path at an unbalanced parenthesis, so
 # a long line of "![" with no closer is scanned once (linear), not rescanned
 # from every opener.
+# A tag in the EPUB regex fallback; [^<>] keeps a run of "<" linear.
+_EPUB_TAG = re.compile(r'<[^<>]+>')
 _IMG_LINE = re.compile(r'!\[[^\[\]]*\]\(((?:[^()\[\]\s]|\([^()\s]*\))+)\)')
 
 
@@ -974,7 +976,7 @@ def _extract_epub(filepath):
                     continue
                 md = _html_to_markdown(raw, deadline - time.monotonic())
                 if md is None:
-                    md = re.sub(r'<[^>]+>', ' ', raw)
+                    md = _EPUB_TAG.sub(' ', raw)
                     md = re.sub(r'\s+', ' ', md).strip()
                 if md:
                     chunks.append(md)

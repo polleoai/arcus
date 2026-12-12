@@ -12,7 +12,7 @@ _CUE_LINE = re.compile(
     r"^((?:\d{1,2}:)?\d{1,2}:\d{2}\.\d{3})\s+-->\s+"
     r"((?:\d{1,2}:)?\d{1,2}:\d{2}\.\d{3})(?:\s+.*)?$"
 )
-_HTML_TAG = re.compile(r"<[^>]+>")
+_HTML_TAG = re.compile(r"<[^<>]+>")  # [^<>]: a run of "<" is one linear scan
 _PARAGRAPH_GAP_MS = 1500
 
 

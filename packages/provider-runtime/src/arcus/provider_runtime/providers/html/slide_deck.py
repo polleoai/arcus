@@ -43,7 +43,6 @@ from .._shared.html_table import span, table_blocks
 
 _REVEAL_ROOT_RE = re.compile(r'class\s*=\s*["\'][^"\']*\breveal\b', re.IGNORECASE)
 _SECTION_OPEN_RE = re.compile(r"<section\b", re.IGNORECASE)
-_TITLE_RE = re.compile(r"<title\b[^>]*>(.*?)</title>", re.IGNORECASE | re.DOTALL)
 _MIN_SLIDES = 3
 _INDENT = "\ue005"          # list indentation (#31), spaces once a slide's text is clean
 _LIST_MAX_DEPTH = 10
@@ -319,10 +318,27 @@ def looks_like_slide_deck(html_text: str) -> bool:
 def deck_title(html_text: str) -> str:
     """Return the page <title> (whitespace-collapsed, decoded once, escaped as
     markdown text) or ""."""
-    m = _TITLE_RE.search(html_text or "")
-    if not m:
+    t = _title_text(html_text or "")
+    if t is None:
         return ""
-    return escape_md_text(_html.unescape(re.sub(r"\s+", " ", m.group(1))).strip())
+    return escape_md_text(_html.unescape(re.sub(r"\s+", " ", t)).strip())
+
+
+def _title_text(html_text: str) -> str | None:
+    """The first <title …>…</title> text, found with str.find (linear): a
+    lazy .*? regex rescanned the page from every unclosed <title>."""
+    low = html_text.lower()
+    i = low.find("<title")
+    while i != -1:
+        nxt = low[i + 6:i + 7]
+        if not (nxt.isalnum() or nxt == "_"):  # the \b after "title"
+            gt = low.find(">", i + 6)
+            if gt == -1:
+                return None
+            end = low.find("</title>", gt + 1)
+            return None if end == -1 else html_text[gt + 1:end]
+        i = low.find("<title", i + 6)
+    return None
 
 
 def parse_slides(html_text: str) -> list[str]:
