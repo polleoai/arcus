@@ -936,6 +936,36 @@ def fetch_x_tweet(url):
     return _run_guarded(_fetch_x_tweet, url)
 
 
+# X.com page chrome that follows the post in the body-fallback text (the
+# whole page's inner_text, so not capped by a post's length). Each marker may
+# be a pattern ("Read 11 replies"); the earliest match across all markers is
+# cut (earliest = most aggressive trim). Whitespace before a "\n" is
+# [^\S\n]* and runs are possessive, so a run of newlines is scanned once:
+# "\s*\n\s*" and a multiline "^\s*" rescanned it from every position.
+_X_CHROME_PATTERNS = tuple(re.compile(p, re.MULTILINE) for p in (
+    r"Don[’']t miss what[’']s happening",
+    r"Log in\nSign up",
+    r"About\nDownload the X app",
+    r"Terms of Service",
+    r"© 20\d\d X Corp",
+    r"Privacy Policy[^\S\n]*+\n\s*+\|",
+    r"Cookie Policy",
+    r"Show more\nTerms",
+    r"\bNew to X\?",
+    r"Sign up now to get your own",
+    r"Read \d+ repl",
+    r"Show this thread",
+    r"^[^\S\n]*+Sign up with Apple",
+))
+
+
+def _x_chrome_cut(text):
+    """Text before the earliest X page-chrome marker (stripped), or the text
+    unchanged when no marker is found."""
+    cuts = [m.start() for p in _X_CHROME_PATTERNS if (m := p.search(text))]
+    return text[:min(cuts)].strip() if cuts else text
+
+
 def _fetch_x_tweet(url, _session):
     """Specialized X.com tweet fetcher returning structured output:
        {'text': str, 'images': [url, ...]}
@@ -1212,25 +1242,7 @@ def _fetch_x_tweet(url, _session):
         # Use regex search so each marker can match patterns ("Read 11
         # replies") without us pre-enumerating numbers. Pick the EARLIEST
         # match across all markers — earliest = most aggressive trim.
-        chrome_patterns = (
-            r"Don[’']t miss what[’']s happening",
-            r"Log in\nSign up",
-            r"About\nDownload the X app",
-            r"Terms of Service",
-            r"© 20\d\d X Corp",
-            r"Privacy Policy\s*\n\s*\|",
-            r"Cookie Policy",
-            r"Show more\nTerms",
-            r"\bNew to X\?",
-            r"Sign up now to get your own",
-            r"Read \d+ repl",
-            r"Show this thread",
-            r"^\s*Sign up with Apple",
-        )
-        cuts = [m.start() for p in chrome_patterns
-                if (m := re.search(p, text, re.MULTILINE))]
-        if cuts:
-            text = text[:min(cuts)].strip()
+        text = _x_chrome_cut(text)
         if len(text) < 50: text = ""
         text = escape_md_text(text)
     else:
