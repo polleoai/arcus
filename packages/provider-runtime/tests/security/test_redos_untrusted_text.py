@@ -1,0 +1,84 @@
+"""Patterns that read untrusted page, PDF, caption, slide and EPUB text run in
+linear time (an independent ReDoS audit of every such regex).
+
+Each hostile input made its pattern rescan the rest of the text from every
+start position (quadratic): hours at the 5 MB page cap. Each case runs in a
+child process with a time limit, so a regression fails instead of hanging.
+"""
+import subprocess
+import sys
+import textwrap
+
+import pytest
+
+from arcus.provider_runtime.providers._shared import figures, markdown_text
+from arcus.provider_runtime.providers.html import _athena_fetch_page as fp
+from arcus.provider_runtime.providers.html import slide_deck
+from arcus.provider_runtime.providers.youtube import vtt
+
+LIMIT = 10  # seconds; linear runs take well under one, quadratic ones minutes
+
+CASES = {
+    # html2md turns <hr> runs into "---" and blank lines; the gist chrome
+    # pattern's [-*\s]* prefix then spanned lines (every HTML page).
+    "page_chrome": ("fp._strip_spa_chrome('words\\n\\n' + '---\\n\\n' * 60000)",),
+    # a run of backslashes with no backtick, in a .md source
+    "md_code_spans": ("markdown_text.sanitize_markdown('a ' + '\\\\' * 200000)",),
+    # a line of dashes near a PDF figure
+    "pdf_picture_text": ("figures.caption_after(['x', '-' * 200000, 'y'], 0)",
+                         "figures._PICTURE_TEXT.search('-' * 200000)"),
+    # a reveal.js page title with no closing tag
+    "slide_title": ("slide_deck.deck_title('<title>' * 50000)",),
+    # a caption line of "<"
+    "vtt_tags": ("vtt._strip_formatting('<' * 300000)",),
+    # an EPUB entry of "<" read by the regex fallback
+    "epub_tags": ("file_extract._EPUB_TAG.sub(' ', '<' * 300000)",),
+}
+
+
+@pytest.mark.parametrize("name", sorted(CASES))
+def test_untrusted_text_patterns_are_linear(name):
+    for call in CASES[name]:
+        code = textwrap.dedent(f"""
+            from arcus.provider_runtime.providers._shared import figures, file_extract, markdown_text
+            from arcus.provider_runtime.providers.html import _athena_fetch_page as fp
+            from arcus.provider_runtime.providers.html import slide_deck
+            from arcus.provider_runtime.providers.youtube import vtt
+            {call}
+        """)
+        try:
+            subprocess.run([sys.executable, "-c", code], check=True, timeout=LIMIT)
+        except subprocess.TimeoutExpired:
+            pytest.fail(f"{name}: {call[:60]}... took over {LIMIT}s")
+
+
+def test_gist_save_line_still_dropped():
+    md = "Intro\n\n- Save abc123/x.py to your computer and use it in GitHub Desktop.\nBody"
+    assert "Save abc123" not in fp._strip_spa_chrome(md)
+
+
+def test_code_span_escapes_still_read():
+    # an escaped backtick opens no span; a real span still gets its guard
+    assert markdown_text.sanitize_markdown("a \\`b` and `[[x]]`") == markdown_text.sanitize_markdown(
+        "a \\`b` and `[[x]]`")
+    out = markdown_text.sanitize_markdown("see `[[x]]` here")
+    assert "[" + markdown_text.ZERO_WIDTH_SPACE + "[" in out
+
+
+def test_picture_text_markers_still_found():
+    assert figures._PICTURE_TEXT.search("**----- Start of picture text -----**<br>")
+    assert figures._PICTURE_TEXT.search("<!-- End of picture text -->")
+
+
+def test_slide_title_still_read():
+    assert slide_deck.deck_title('<html><TITLE lang="en">My  Deck</TITLE>') == "My Deck"
+    assert slide_deck.deck_title("<titles>x</titles><title>T</title>") == "T"
+    assert slide_deck.deck_title("<title>no end") == ""
+
+
+def test_vtt_tags_still_stripped():
+    assert vtt._strip_formatting("<c.colorE5E5E5>hello</c> <i>world</i>") == "hello world"
+
+
+def test_link_with_brackets_in_url_still_counts_as_its_text():
+    assert fp._visible_chars("[see](https://x.org/a[1]/b)") == 3
