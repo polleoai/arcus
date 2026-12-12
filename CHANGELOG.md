@@ -6,6 +6,13 @@ semver (no leading `v`) to match the release-tag convention.
 
 ## [Unreleased]
 
+### Fixed
+- **A crafted Office or EPUB file can no longer slow or break its extraction
+  through a part name.** A part name ending in a long run of digits was
+  rescanned from every digit (seconds per name, for each part), and a number
+  over 4,300 digits stopped the extraction with an error. Each name is now read
+  in one pass, and a number that long sorts after every other part.
+
 ## [0.13.1] — 2026-12-12
 
 Two more kinds of hostile text can no longer stall a capture for hours: a
