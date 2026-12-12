@@ -38,6 +38,9 @@ CASES = {
     "vtt_tags": ("vtt._strip_formatting('<' * 300000)",),
     # an EPUB entry of "<" read by the regex fallback
     "epub_tags": ("file_extract._EPUB_TAG.sub(' ', '<' * 300000)",),
+    # an Office/EPUB zip entry name ending in a long digit run and no ".xml"
+    # right after it (entry names come from the uploaded file; gauntlet scan)
+    "zip_entry_index": ("file_extract._entry_index('ppt/slides/slide' + '1' * 100000 + 'x.xml')",),
 }
 
 
@@ -96,3 +99,12 @@ def test_vtt_tags_still_stripped():
 
 def test_link_with_brackets_in_url_still_counts_as_its_text():
     assert fp._visible_chars("[see](https://x.org/a[1]/b)") == 3
+
+
+@pytest.mark.parametrize("name, want", [
+    ("ppt/slides/slide10.xml", 10), ("ppt/slides/slide2.xml", 2), ("xl/worksheets/sheet007.xml", 7),
+    ("ppt/slides/slide.xml", 0), ("ppt/slides/slide1x.xml", 0), ("a12b34.xml", 34), ("12.xml.bak", 0),
+])
+def test_zip_entry_index_unchanged(name, want):
+    from arcus.provider_runtime.providers._shared import file_extract
+    assert file_extract._entry_index(name) == want
