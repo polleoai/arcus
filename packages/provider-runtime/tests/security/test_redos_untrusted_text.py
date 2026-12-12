@@ -108,3 +108,11 @@ def test_link_with_brackets_in_url_still_counts_as_its_text():
 def test_zip_entry_index_unchanged(name, want):
     from arcus.provider_runtime.providers._shared import file_extract
     assert file_extract._entry_index(name) == want
+
+
+def test_zip_entry_index_with_a_huge_number_sorts_last():
+    # past Python's 4300-digit int() limit: int() raised ValueError on the name
+    from arcus.provider_runtime.providers._shared import file_extract
+    huge = "ppt/slides/slide" + "1" * 5000 + ".xml"
+    names = [huge, "ppt/slides/slide10.xml", "ppt/slides/slide2.xml"]
+    assert sorted(names, key=file_extract._entry_index) == names[2:] + names[1:2] + [huge]
