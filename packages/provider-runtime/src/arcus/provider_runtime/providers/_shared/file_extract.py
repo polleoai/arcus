@@ -581,7 +581,9 @@ def _pandoc_to_markdown(filepath, input_format=None):
     return _run_tool(cmd, timeout=60)
 
 
-_ENTRY_NUM = re.compile(r'(\d+)\.xml$')
+# The digit run starts only at a run's first digit and is taken once (one pass
+# over a long digit run in an entry name, which comes from the uploaded file)
+_ENTRY_NUM = re.compile(r'(?<!\d)(\d++)\.xml$')
 
 
 def _entry_index(name):
