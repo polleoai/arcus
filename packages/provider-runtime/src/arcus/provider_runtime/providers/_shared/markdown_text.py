@@ -134,7 +134,10 @@ _LINK_TARGET = re.compile(_UNESC + r"\](?=\(\s*+(?!https?://))", re.I)
 _REF_DEF = re.compile(_UNESC + r"\](?=:\s*+(?!https?://))", re.I)
 # \s (Unicode) covers line endings, NBSP and the other spaces Dataview trims.
 # Also U+FEFF: JavaScript's trim() (Dataview) strips it, Python's \s doesn't.
-_INLINE_QUERY = re.compile(_UNESC + r"(`+)(?=[\s" + chr(0xFEFF) + r"]*+\$?=)")
+# A backtick run is tried once, from its first backtick or right after an
+# escaped one (whose span the rest of the run opens), with a possessive run:
+# a run with no "=" after it was otherwise rescanned from every backtick.
+_INLINE_QUERY = re.compile(_UNESC + r"((?:\\`|(?<!`))`++)(?=[\s" + chr(0xFEFF) + r"]*+\$?=)")
 # A line-leading backtick run with a backtick later on the line (#28): no
 # fence by CommonMark (a backtick fence's info string can't hold a backtick),
 # but an inline code span. Lines that could open a fence are _FENCE_LINE.

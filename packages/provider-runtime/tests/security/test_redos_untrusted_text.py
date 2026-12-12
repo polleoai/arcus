@@ -24,6 +24,11 @@ CASES = {
     "page_chrome": ("fp._strip_spa_chrome('words\\n\\n' + '---\\n\\n' * 60000)",),
     # a run of backslashes with no backtick, in a .md source
     "md_code_spans": ("markdown_text.sanitize_markdown('a ' + '\\\\' * 200000)",),
+    # a run of backticks with no "=" after it, in a .md source (gauntlet's
+    # ReDoS generator: the inline Dataview query guard); at 1M a half fix
+    # (possessive run only, still quadratic) also fails the limit
+    "md_inline_query": ("markdown_text.sanitize_markdown('a ' + '`' * 1000000)",
+                        "markdown_text._INLINE_QUERY.sub('', '`' * 1000000)"),
     # a line of dashes near a PDF figure
     "pdf_picture_text": ("figures.caption_after(['x', '-' * 200000, 'y'], 0)",
                          "figures._PICTURE_TEXT.search('-' * 200000)"),
@@ -50,6 +55,15 @@ def test_untrusted_text_patterns_are_linear(name):
             subprocess.run([sys.executable, "-c", code], check=True, timeout=LIMIT)
         except subprocess.TimeoutExpired:
             pytest.fail(f"{name}: {call[:60]}... took over {LIMIT}s")
+
+
+@pytest.mark.parametrize("src", ["a \\``=x``", "a \\\\\\``=x``",
+                                 "a \\`` =this.file.name``", "a `=x`"])
+def test_inline_query_still_neutralised(src):
+    # an escaped first backtick leaves a code span "`=x`" that Dataview runs;
+    # the guard must still break it, as before the linear-time fix
+    out = markdown_text.sanitize_markdown(src)
+    assert markdown_text.ZERO_WIDTH_SPACE + "=" in out or markdown_text.ZERO_WIDTH_SPACE + " =" in out
 
 
 def test_gist_save_line_still_dropped():
