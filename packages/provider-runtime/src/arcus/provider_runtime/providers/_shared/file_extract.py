@@ -581,7 +581,9 @@ def _pandoc_to_markdown(filepath, input_format=None):
     return _run_tool(cmd, timeout=60)
 
 
-_ENTRY_NUM = re.compile(r'(\d+)\.xml$')
+# The digit run starts only at a run's first digit and is taken once (one pass
+# over a long digit run in an entry name, which comes from the uploaded file)
+_ENTRY_NUM = re.compile(r'(?<!\d)(\d++)\.xml$')
 
 
 def _entry_index(name):
@@ -591,7 +593,11 @@ def _entry_index(name):
     mis-numbering locators for documents with 10+ slides/sheets (R5). Sort
     by this numeric key instead. Returns 0 for names with no trailing index."""
     m = _ENTRY_NUM.search(name)
-    return int(m.group(1)) if m else 0
+    if not m:
+        return 0
+    # int() refuses more than 4300 digits (ValueError); no real part has such a
+    # number, so a name that long sorts after every other
+    return int(m.group(1)) if len(m.group(1)) <= 4000 else float("inf")
 
 
 _REL_NS = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
@@ -780,8 +786,11 @@ def _docx_via_python_docx(filepath):
                 continue
             style = (para.style.name if para.style else '') or ''
             if style.startswith('Heading'):
-                digits = ''.join(ch for ch in style if ch.isdigit())
-                lines.append('#' * (min(int(digits), 6) if digits else 1) + ' ' + text)
+                # isdecimal, not isdigit: int() can't read "²"; and a style name
+                # from the file may carry more digits than int() accepts
+                digits = ''.join(ch for ch in style if ch.isdecimal())
+                level = (min(int(digits), 6) if len(digits) <= 100 else 6) if digits else 1
+                lines.append('#' * level + ' ' + text)
             elif style == 'Title':
                 lines.append('# ' + text)
             else:

@@ -31,6 +31,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 from arcus.provider_runtime.providers._shared import markdown_text as _mt
+from arcus.provider_runtime.providers._shared.html_table import span
 from arcus.provider_runtime.log import now_iso
 from arcus.provider_runtime.provider_interface import ExtractionContext
 from arcus.provider_runtime.slug import make_slug
@@ -73,7 +74,7 @@ class _TableHTMLParser(HTMLParser):
             self._row = []
         elif tag == "td" and self._row is not None:
             self._cell = []
-            self._colspan = int(dict(attrs).get("colspan", "1") or 1)
+            self._colspan = span(dict(attrs).get("colspan"))  # bounded; bad values are 1
 
     def handle_data(self, data):
         if self._cell is not None:

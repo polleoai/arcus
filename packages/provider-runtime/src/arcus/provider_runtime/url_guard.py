@@ -663,7 +663,7 @@ def _request_body_length(headers: list[str]) -> int | None:
     if len(values) != 1:
         return None
     (v,) = values
-    if not v.isdigit():  # rejects "-5", "+5", "", "abc"
+    if not (v.isascii() and v.isdigit()) or len(v) > 18:  # rejects "-5", "+5", "", "abc", "²"
         return None
     return int(v)
 
@@ -687,7 +687,8 @@ def _parse_connect_target(target: str) -> tuple[str, int] | None:
         host, sep, port_s = target.rpartition(":")
         if not sep or ":" in host or "[" in host or "]" in host:
             return None
-    if not _safe_host(host) or not port_s.isdigit() or not _valid_port(int(port_s)):
+    if not _safe_host(host) or not (port_s.isascii() and port_s.isdigit()) or len(port_s) > 5 \
+            or not _valid_port(int(port_s)):
         return None
     return host, int(port_s)
 

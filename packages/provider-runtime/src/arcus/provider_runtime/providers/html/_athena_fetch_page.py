@@ -1915,7 +1915,7 @@ def _put_tables(md, tables, nonce):
         caption = escape_md_text(re.sub(r"\s+", " ", str(t.get("caption") or "")).strip())
         return "\n\n" + table_blocks(rows, [caption]) + "\n\n"
 
-    md = re.sub("\ue010" + re.escape(nonce) + r"-(\d+)\ue011", one, md)
+    md = re.sub("\ue010" + re.escape(nonce) + r"-(\d{1,6})\ue011", one, md)  # int()-safe
     return re.sub(r"\n{3,}", "\n\n", md).strip()
 
 
