@@ -104,3 +104,18 @@ def test_no_security_regressions_is_a_failure(tmp_path):
     out = subprocess.run([sys.executable, str(SCRIPT), str(junit), "abc1234", "0", str(tmp_path / "log")],
                          capture_output=True, text=True)
     assert out.stdout.startswith("FAIL 1/1 @abc1234: security regressions not collected")
+
+
+def test_verdict_reads_a_long_summary_line_in_linear_time(tmp_path):
+    # "FAILED" and a long run of ":" made the summary pattern rescan the line
+    # from every position (quadratic: minutes at 200 KB)
+    junit = tmp_path / "junit.xml"
+    junit.write_text('<?xml version="1.0"?><testsuites><testsuite name="pytest">'
+                     + SEC + OK + "</testsuite></testsuites>")
+    (tmp_path / "log").write_text("FAILED" + ":" * 200000 + "\n")
+    try:
+        out = subprocess.run([sys.executable, str(SCRIPT), str(junit), "abc1234", "1",
+                              str(tmp_path / "log")], capture_output=True, text=True, timeout=10)
+    except subprocess.TimeoutExpired:
+        raise AssertionError("verdict took over 10s on a long summary line")
+    assert out.stdout.startswith("FAIL")
