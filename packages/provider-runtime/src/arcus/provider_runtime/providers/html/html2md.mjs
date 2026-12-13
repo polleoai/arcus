@@ -148,7 +148,7 @@ function titleIndex(html) {
     closeRe.lastIndex = openRe.lastIndex;
     const c = closeRe.exec(html);
     if (!c) return -1;
-    const own = html.slice(openRe.lastIndex, c.index).replace(/<a(?![\w-])[^>]*>[\s\S]*?<\/a\s*>/gi, '');
+    const own = replaceElements(html.slice(openRe.lastIndex, c.index), A_OPEN_RE, () => '');
     if (decodeEntities(stripTags(own)).trim()) return m.index;
     openRe.lastIndex = c.index + c[0].length;
   }
@@ -209,7 +209,7 @@ function stripLinkMenus(html) {
 }
 
 function visibleLength(html) {
-  const t = decodeEntities(stripTags(stripChrome(stripLinkMenus(html.replace(/<!--[\s\S]*?-->/g, '')))));
+  const t = decodeEntities(stripTags(stripChrome(stripLinkMenus(stripComments(html)))));
   return t.replace(/\s+/g, ' ').trim().length;
 }
 
@@ -230,8 +230,15 @@ function elementInner(html, tag) {
 }
 
 function pickContentRoot(html) {
-  const bodyTag = html.match(/<body(?![\w-])[^>]*>([\s\S]*)<\/body\s*>/i);
-  const body = bodyTag ? bodyTag[1] : html;
+  // The first <body> up to the last </body> (one forward pass for each).
+  let body = html;
+  const open = /<body(?![\w-])[^>]*>/i.exec(html);
+  if (open) {
+    let last = null;
+    for (const c of html.matchAll(/<\/body\s*>/gi)) last = c;
+    const from = open.index + open[0].length;
+    if (last && last.index >= from) body = html.slice(from, last.index);
+  }
   const candidates = ['article', 'main'].map(t => elementInner(html, t)).filter(Boolean);
   if (!candidates.length) return body;
   const root = candidates.sort((a, b) => a.index - b.index)[0].inner;
@@ -394,24 +401,24 @@ function elementVideo(tag, attrs, inner, baseUrl) {
   return { url, kind: fileKind(url, type), poster: httpUrl(attrValue(attrs, 'poster'), baseUrl), title, caption: '' };
 }
 
-const VIDEO_EL_RE = /<(video|audio|mux-player|mux-video|iframe)(?![\w-])([^>]*?)(\s\/)?>(?:([\s\S]*?)<\/\1\s*>)?/gi;
+const VIDEO_OPEN_RE = /<(video|audio|mux-player|mux-video|iframe)(?![\w-])([^>]*?)(\s\/)?>/gi;
 
 // Replace each video element in html by a token (pushed to vids); a video
 // iframe of an unknown site is left for stripChrome; other unusable ones go.
 function tokenizeVideoElements(html, baseUrl, vids, found) {
-  return html.replace(VIDEO_EL_RE, (whole, tag, attrs, _selfClose, inner) => {
-    tag = tag.toLowerCase();
+  return replaceElements(html, VIDEO_OPEN_RE, (whole, open, inner) => {
+    const tag = open[1].toLowerCase(), attrs = open[2];
     const v = vids.length < VIDEO_MAX ? elementVideo(tag, attrs, inner || '', baseUrl) : null;
     if (!v) return tag === 'iframe' ? whole : '';
     vids.push(v);
     found.push(v);
     return `\n\n${VIDEO_OPEN}${vids.length - 1}${VIDEO_CLOSE}\n\n`;
-  });
+  }, { optional: true });
 }
 
 // Figure caption text, without parts hidden from screen readers ("FIG. 01").
 function captionText(html) {
-  const shown = html.replace(/<([a-z][\w-]*)(?![\w-])[^>]*\saria-hidden="true"[^>]*>[\s\S]*?<\/\1\s*>/gi, '');
+  const shown = replaceElements(html, /<([a-z][\w-]*)(?![\w-])[^>]*\saria-hidden="true"[^>]*>/gi, () => '');
   return oneLine(decodeEntities(stripTags(shown)));
 }
 
@@ -426,10 +433,10 @@ function takeDataByCaption(data, caption) {
 }
 
 function markVideos(html, baseUrl, vids, data) {
-  html = html.replace(/<figure(?![\w-])[^>]*>([\s\S]*?)<\/figure\s*>/gi, (whole, inner) => {
-    const capRe = /<figcaption(?![\w-])[^>]*>([\s\S]*?)<\/figcaption\s*>/i;
-    const cap = capRe.exec(inner);
-    const caption = cap ? captionText(cap[1]) : '';
+  html = replaceElements(html, /<(figure)(?![\w-])[^>]*>/gi, (whole, _open, inner) => {
+    let cap = null;
+    replaceElements(inner, FIGCAPTION_OPEN_RE, (w, _o, c) => { cap = c; return w; }, { once: true });
+    const caption = cap !== null ? captionText(cap) : '';
     const found = [];
     let body = tokenizeVideoElements(inner, baseUrl, vids, found);
     if (!found.length) {
@@ -445,7 +452,7 @@ function markVideos(html, baseUrl, vids, data) {
       if (d) Object.assign(first, d, { slot: false });
     }
     if (caption && !first.caption) first.caption = caption;
-    return cap ? body.replace(capRe, '') : body;
+    return cap !== null ? replaceElements(body, FIGCAPTION_OPEN_RE, () => '', { once: true }) : body;
   });
   return tokenizeVideoElements(html, baseUrl, vids, []);
 }
@@ -624,7 +631,7 @@ function htmlToMarkdown(html, baseUrl, videos = [], audio = []) {
   // stripChrome, so a title heading inside chrome still marks where the
   // content starts), then videos (before stripChrome drops iframes), then page
   // chrome (see stripChrome).
-  text = text.replace(/<!--[\s\S]*?-->/g, '');
+  text = stripComments(text);
   text = stripLinkMenus(text);
   text = markVideos(text, baseUrl, vids, data);
   text = stripChrome(text);
@@ -644,14 +651,14 @@ function htmlToMarkdown(html, baseUrl, videos = [], audio = []) {
   // with a later real close tag and flatten everything between the two.
 
   // Convert headings
-  text = text.replace(/<h([1-6])(?![\w-])[^>]*>([\s\S]*?)<\/h\1\s*>/gi,
-    (_, n, c) => `\n${HEADING_MARK}${'#'.repeat(Number(n))} ${stripTags(c).trim()}\n`);
+  text = replaceElements(text, /<(h[1-6])(?![\w-])[^>]*>/gi,
+    (_w, open, c) => `\n${HEADING_MARK}${'#'.repeat(Number(open[1][1]))} ${stripTags(c).trim()}\n`);
 
   // Convert links. Only http(s) targets (after resolving a relative href
   // against the page) become links; any other scheme (javascript:, file:,
   // obsidian:, data:, mailto:, ...) and same-page "#" links keep their text.
-  text = text.replace(/<a(?![\w-])([^>]*)>([\s\S]*?)<\/a\s*>/gi, (_, attrs, c) => {
-    const href = attrValue(attrs, 'href');
+  text = replaceElements(text, A_OPEN_RE, (_w, open, c) => {
+    const href = attrValue(open[2], 'href');
     if (href === null) return c;  // not a link: keep its content
     if (VIDEO_TOKEN_TEST_RE.test(c)) return c;  // a video inside a link stays the video (#29)
     const label = stripTags(c).trim();
@@ -685,12 +692,12 @@ function htmlToMarkdown(html, baseUrl, videos = [], audio = []) {
   });
 
   // Convert bold and italic. Empty emphasis (<b></b>) leaves no markers.
-  const emphasis = (marker) => (_, _t, c) => {
+  const emphasis = (marker) => (_w, _open, c) => {
     const inner = stripTags(c);
     return inner.trim() ? `${marker}${inner.trim()}${marker}` : inner;
   };
-  text = text.replace(/<(strong|b)(?![\w-])[^>]*>([\s\S]*?)<\/\1\s*>/gi, emphasis('**'));
-  text = text.replace(/<(em|i)(?![\w-])[^>]*>([\s\S]*?)<\/\1\s*>/gi, emphasis('*'));
+  text = replaceElements(text, /<(strong|b)(?![\w-])[^>]*>/gi, emphasis('**'));
+  text = replaceElements(text, /<(em|i)(?![\w-])[^>]*>/gi, emphasis('*'));
 
   // Tables (#30): after the inline rules, so a cell keeps its links and
   // emphasis; before blocks, so a layout table's cells become blocks.
@@ -702,7 +709,7 @@ function htmlToMarkdown(html, baseUrl, videos = [], audio = []) {
 
   // Convert blockquotes. A blank line before and after (#26): text right
   // after a quote line would otherwise be a lazy continuation and join it.
-  text = text.replace(/<blockquote(?![\w-])[^>]*>([\s\S]*?)<\/blockquote\s*>/gi, (_, c) => {
+  text = replaceElements(text, /<(blockquote)(?![\w-])[^>]*>/gi, (_w, _open, c) => {
     return '\n\n' + stripTags(c).trim().split('\n').map(l => `> ${l.trim()}`).join('\n') + '\n\n';
   });
 
@@ -737,7 +744,7 @@ function htmlToMarkdown(html, baseUrl, videos = [], audio = []) {
 
   // Clean up whitespace
   text = text.replace(/\n{3,}/g, '\n\n');          // max 2 consecutive newlines
-  text = text.replace(/[ \t]+$/gm, '');             // trailing whitespace per line
+  text = text.replace(/.+/g, (l) => trimEndOf(l, ' \t'));  // trailing whitespace per line
   text = text.replace(/^[ \t]+/gm, (m) => m.replace(/\t/g, '  ')); // tabs to spaces
   text = text.trim();
 
@@ -755,17 +762,26 @@ function htmlToMarkdown(html, baseUrl, videos = [], audio = []) {
 // time, so every tag is rebuilt whole and every element is closed: a close tag
 // with no open element is dropped, and elements left open are closed where
 // their parent closes or at the end. Browser-rendered pages are balanced
-// already, so their output doesn't change.
+// already, so their output doesn't change. Every later tag regex relies on its
+// output's shape: each "<" starts a whole tag whose ">" comes before any other
+// "<" (a "<" of text, raw text or an attribute is escaped, comments are gone),
+// so a [^>]* scan ends inside its own tag and the scans stay linear.
 
 const BALANCE_RAW_TAGS = new Set(['script', 'style', 'noscript', 'textarea', 'title', 'xmp',
   'iframe', 'noembed', 'noframes']);
 const TAG_NAME_OK_RE = /^[a-z][a-z0-9:-]*$/;
+const TAG_NAME_CHAR_RE = /^[a-z0-9:-]$/;
 
 function balanceMarkup(html) {
   const n = html.length;
   const stack = [];
   const openCount = new Map();
   let out = '', i = 0;
+  // A "<" whose name scan finds no valid name is text. That scan ends where
+  // the next "<"s' scans end too (no space, "/" or ">" between), so a later
+  // "<" at or before the last invalid character it saw (badAt) is text with
+  // no scan of its own: a run of "<h1" with no ">" after it was quadratic.
+  let badAt = -1;
   const pop = () => {
     const t = stack.pop();
     openCount.set(t, openCount.get(t) - 1);
@@ -778,8 +794,16 @@ function balanceMarkup(html) {
     if (html.startsWith('<!--', lt)) { const e = html.indexOf('-->', lt + 4); i = e === -1 ? n : e + 3; continue; }
     if (html[lt + 1] === '!' || html[lt + 1] === '?') { const e = html.indexOf('>', lt); i = e === -1 ? n : e + 1; continue; }
     if (!isTagStart(html, lt)) { out += '&lt;'; i = lt + 1; continue; }
+    const ns = lt + (html[lt + 1] === '/' ? 2 : 1);
+    if (ns <= badAt) { out += '&lt;'; i = lt + 1; continue; }
+    TAG_NAME_RE.lastIndex = ns;
+    const name = TAG_NAME_RE.exec(html)[0];
+    if (!TAG_NAME_OK_RE.test(name.toLowerCase())) {  // not a tag: text
+      badAt = ns + name.length - 1;
+      while (badAt > ns && TAG_NAME_CHAR_RE.test(html[badAt].toLowerCase())) badAt--;
+      out += '&lt;'; i = lt + 1; continue;
+    }
     const t = readTag(html, lt);
-    if (!TAG_NAME_OK_RE.test(t.name)) { out += '&lt;'; i = lt + 1; continue; }  // not a tag: text
     i = t.end;
     if (t.close) {
       if (openCount.get(t.name) > 0) {
@@ -1266,7 +1290,7 @@ function longestBacktickRun(s) {
 // Inline code: one line (a line break inside could start a markdown block),
 // fenced with more backticks than any run in the code.
 function inlineCode(s) {
-  let t = s.replace(/\s*\n\s*/g, ' ');
+  let t = s.replace(/\s+/g, (w) => (w.includes('\n') ? ' ' : w));
   if (!t.trim()) return '';
   if (INLINE_QUERY_RE.test(t)) t = ZERO_WIDTH_SPACE + t;
   // Dataview reads "k:: v" inside inline code too (#25); code can't hold an
@@ -1282,7 +1306,7 @@ function inlineCode(s) {
 // it lands in (list item, heading, quote, link text) can end early and leave
 // code lines to be read as markdown.
 function codeBlock(s) {
-  const t = s.replace(/^\n+|\s+$/g, '');
+  const t = s.replace(/^\n+/, '').trimEnd();
   if (!t.trim()) return '';
   const fence = '`'.repeat(Math.max(3, longestBacktickRun(t) + 1));
   return `\n\n${fence}\n${t}\n${fence}\n\n`;
@@ -1295,7 +1319,7 @@ function restoreCode(text, code, listCode = new Set()) {
     const c = code[Number(k)] ?? '';
     if (!pad || !listCode.has(Number(k))) return pad + c;
     // The item already has blank lines around it (itemLines).
-    return c.replace(/^\n+|\n+$/g, '').split('\n').map((s) => (s ? pad + s : s)).join('\n');
+    return trimEndOf(c.replace(/^\n+/, ''), '\n').split('\n').map((s) => (s ? pad + s : s)).join('\n');
   });
 }
 const LIST_CODE_REF_RE = new RegExp(`(^ *)?${CODE_OPEN}(\\d+)${CODE_CLOSE}`, 'gm');
@@ -1353,6 +1377,68 @@ function escapeMarkup(html, code) {
 function attrValue(tag, name) {
   const m = new RegExp(`(?<![\\w-])${name}="([^"]*)"`, 'i').exec(tag);
   return m ? decodeEntities(m[1]) : null;
+}
+
+// Element converters (#22, ReDoS): each open tag openRe finds (group 1 its
+// name) is paired with the first close tag of that name after it, as
+// "<open>[\s\S]*?<\/name\s*>" would, and the element is replaced with
+// fn(whole, open, inner). An open with no close after it stays as written, or
+// is passed as fn(open tag, open, undefined) when optional; once: only the
+// first element. Linear where the regex pair rescanned to the end of the text
+// from every open left unclosed (a self-closed "<b />" is one: balanceMarkup
+// keeps it as written): the close tags are listed in one pass and each name's
+// list is only read forward.
+const CLOSE_TAG_RE = /<\/([\w-]+)\s*>/g;
+const A_OPEN_RE = /<(a)(?![\w-])([^>]*)>/gi;
+const FIGCAPTION_OPEN_RE = /<(figcaption)(?![\w-])[^>]*>/gi;
+function replaceElements(text, openRe, fn, { optional = false, once = false } = {}) {
+  const closes = new Map();
+  for (const c of text.matchAll(CLOSE_TAG_RE)) {
+    const k = c[1].toLowerCase();
+    if (!closes.has(k)) closes.set(k, { list: [], next: 0 });
+    closes.get(k).list.push(c);
+  }
+  const re = new RegExp(openRe.source, openRe.flags);
+  let out = '', pos = 0, m;
+  while ((m = re.exec(text))) {
+    const from = m.index + m[0].length;
+    const cs = closes.get(m[1].toLowerCase());
+    while (cs && cs.next < cs.list.length && cs.list[cs.next].index < from) cs.next++;
+    const c = cs && cs.list[cs.next];
+    if (!c && !optional) { re.lastIndex = m.index + 1; continue; }
+    out += text.slice(pos, m.index);
+    if (c) {
+      const end = c.index + c[0].length;
+      out += fn(text.slice(m.index, end), m, text.slice(from, c.index));
+      pos = re.lastIndex = end;
+    } else {
+      out += fn(m[0], m, undefined);
+      pos = from;
+    }
+    if (once) break;
+  }
+  return out + text.slice(pos);
+}
+
+// Without HTML comments, as "<!--[\s\S]*?-->" would, linear: once no "-->"
+// is left, no later "<!--" can close.
+function stripComments(s) {
+  let out = '', pos = 0;
+  for (let i = s.indexOf('<!--'); i !== -1; i = s.indexOf('<!--', pos)) {
+    const e = s.indexOf('-->', i + 4);
+    if (e === -1) break;
+    out += s.slice(pos, i);
+    pos = e + 3;
+  }
+  return out + s.slice(pos);
+}
+
+// s without its trailing run of the given characters: a loop, where a regex
+// "[...]+$" retries from every character of a run that doesn't end the text.
+function trimEndOf(s, chars) {
+  let e = s.length;
+  while (e > 0 && chars.includes(s[e - 1])) e--;
+  return s.slice(0, e);
 }
 
 function stripTags(html) {

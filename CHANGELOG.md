@@ -12,6 +12,11 @@ semver (no leading `v`) to match the release-tag convention.
   between two runs of spaces, and a gist page full of unclosed "Learn more
   about clone URLs" links was scanned to its end from every such line
   (minutes on a large page). Each is now one pass over the text.
+- **Hostile markup can no longer stall the conversion of a web page.** Long
+  runs of unfinished or self-closed tags (such as `<a<a<a…` or `<b /><b />…`),
+  and long runs of spaces in code or at line ends, made the HTML converter
+  rescan the rest of the page from every tag or space (hours at the page size
+  limit). Each is now one pass over the page; output is unchanged.
 
 ## [0.13.2] — 2026-12-13
 
