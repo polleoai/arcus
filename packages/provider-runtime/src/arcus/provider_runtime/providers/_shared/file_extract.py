@@ -786,8 +786,11 @@ def _docx_via_python_docx(filepath):
                 continue
             style = (para.style.name if para.style else '') or ''
             if style.startswith('Heading'):
-                digits = ''.join(ch for ch in style if ch.isdigit())
-                lines.append('#' * (min(int(digits), 6) if digits else 1) + ' ' + text)
+                # isdecimal, not isdigit: int() can't read "²"; and a style name
+                # from the file may carry more digits than int() accepts
+                digits = ''.join(ch for ch in style if ch.isdecimal())
+                level = (min(int(digits), 6) if len(digits) <= 100 else 6) if digits else 1
+                lines.append('#' * level + ' ' + text)
             elif style == 'Title':
                 lines.append('# ' + text)
             else:
