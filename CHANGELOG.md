@@ -6,6 +6,13 @@ semver (no leading `v`) to match the release-tag convention.
 
 ## [Unreleased]
 
+### Fixed
+- **Two more kinds of hostile text can no longer slow a capture.** A PDF
+  caption candidate made of a long run of whitespace was split every way
+  between two runs of spaces, and a gist page full of unclosed "Learn more
+  about clone URLs" links was scanned to its end from every such line
+  (minutes on a large page). Each is now one pass over the text.
+
 ## [0.13.2] — 2026-12-13
 
 A crafted file or page can no longer slow or break a capture through the
