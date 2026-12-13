@@ -67,6 +67,79 @@ for _t in RAW_TAGS:
     CASES[f"raw-{_t}-holding-pairs"] = _page(f"<{_t}>" + "<a href=/y>x<h1>x" * 5000)
 
 
+# ReDoS scan (gauntlet): a run of one open tag with no ">" anywhere after it
+# ("<h1<h1<h1...") made the tag reader rescan the rest of the page from every
+# "<" (its name ran on to the end each time). Each run below reached every
+# rule the scan flagged with it (the title heading, link, tag, video, figure,
+# caption, heading, image, emphasis, quote, line break, rule, table, list and
+# item rules, the body lookup); "<" and "<!--" runs are guarded as well.
+def _run(unit: str, size: int) -> str:
+    return unit * (size // len(unit))
+
+
+OPEN_RUNS = ("<h1", "<a", "<p", "<body", "<source", "<video", "<figure", "<figcaption", "<img",
+             "<strong", "<b", "<em", "<i", "<blockquote", "<br", "<hr", "<table", "<ul", "<", "<!--")
+for _u in OPEN_RUNS:
+    CASES[f"open-run-{_u[1:] or 'lt'}"] = _page(_run(_u, int(75000 * len(_u) ** 0.5)))  # 100-250 KB
+
+# The paired rules (link, heading, emphasis, quote, figure, caption, video,
+# aria-hidden part, the title heading's links) searched to the end of the page
+# from every open with no close after it: a self-closed "<b />" is one (a
+# browser reads it as an open tag; balanceMarkup keeps it as written).
+SELF_CLOSED = ("<a />x", '<a href="/y" />x', "<b />x", "<strong />x", "<em />x", "<i />x", "<h1 />x",
+               "<h3 />x", "<blockquote />x", "<figure />x", "<video />x", "<audio />x", "<iframe />x",
+               "<mux-player />x")
+for _u in SELF_CLOSED:
+    CASES[f"self-closed-{_u[1:_u.index(' ')]}{'-href' if 'href' in _u else ''}"] = _page(_run(_u, int(160000 * len(_u) ** 0.5)))
+CASES["self-closed-figcaption"] = _page("<figure>" + _run("<figcaption />x", 600000) + "</figure>")
+CASES["self-closed-aria-hidden"] = _page("<figure><figcaption>" + _run('<span aria-hidden="true" />x', 800000)
+                                         + "</figcaption></figure>")
+CASES["self-closed-title-link"] = _page("<h1>" + _run("<a />x", 400000) + "</h1>")
+
+# Whitespace rules: a long run of spaces (or newlines in code) not at the end
+# of its line or block was rescanned from each of its characters.
+CASES["spaces-before-line-end"] = _page("<p>x" + " " * 48000 + "y</p>")
+CASES["spaces-in-inline-code"] = _page("<p><code>x" + " " * 40000 + "y</code></p>")
+CASES["spaces-in-code-block"] = _page("<pre>x" + " " * 40000 + "y</pre>")
+CASES["newlines-in-code-block"] = _page("<pre>x" + "\n" * 48000 + "y</pre>")
+CASES["newlines-in-list-code-block"] = _page("<ul><li><pre>x" + "\n" * 36000 + "y</pre></li></ul>")
+
+
+# Real markup through the rules made linear converts exactly as before.
+CONSTRUCTS = [
+    ("attr-lt", "<p><a href=\"/x\" title=\"a<b>c\">link</a> and <img src=\"/i.png\" alt=\"1 < 2 > 0\"></p>",
+     "[link](https://ok.test/x) and ![1 &lt; 2 > 0](https://ok.test/i.png)"),
+    ("comment-tags", "<p>before<!-- <b>hidden</b> <a href=\"/h\">x</a> -->after</p>",
+     "beforeafter"),
+    ("text-lt", "<p>a < b and c<d, x <= y <3</p>",
+     "a &lt; b and c&lt;d, x &lt;= y &lt;3"),
+    ("nested-emphasis", "<p><strong>bold <b>inner</b> rest</strong> <em>it <i>x</i> y</em></p>",
+     "**bold inner rest** *it x y*"),
+    ("figure-video-aria", "<figure><video src=\"https://v.test/a.mp4\" title=\"Demo\"></video><figcaption><span aria-hidden=\"true\">FIG. 01</span> A caption</figcaption></figure><p>after</p>",
+     "[Video: Demo](https://v.test/a.mp4)\n\n*A caption*\n\nafter"),
+    ("figure-img", "<figure><img src=\"/f.png\" alt=\"F\"><figcaption>Fig <b>text</b></figcaption></figure>",
+     "![F](https://ok.test/f.png)Fig **text**"),
+    ("table", "<table><caption>Cap</caption><tr><th>A</th><th>B</th></tr><tr><td>1 <b>x</b></td><td><a href=\"/t\">t</a></td></tr></table>",
+     "Cap\n\n| A | B |\n| --- | --- |\n| 1 **x** | [t](https://ok.test/t) |"),
+    ("lists", "<ul><li>one<li>two<ol start=\"3\"><li>three<li>four</ol></ul>",
+     "- one\n- two\n\n  3. three\n  4. four"),
+    ("headings", "<h1><a href=\"/\">Logo</a></h1><h2>Sub <em>it</em></h2><h3 id=\"x\">Third</h3>",
+     "# Logo\n\n## Sub it\n\n### Third"),
+    ("blockquote", "<blockquote><p>q1</p><p>q2 <b>b</b></p></blockquote>",
+     "> q1q2 **b**"),
+    ("code-whitespace", "<pre>\n\n  code  \n\n</pre><p><code>a \n b</code> tail   \t</p>",
+     "```\n  code\n```\n\n`a b` tail"),
+    ("self-closed", "<p><b/>x</b> <a href=\"/s\"/>y</a></p>",
+     "x y"),
+]
+
+
+@pytest.mark.parametrize(("name", "html", "md"), CONSTRUCTS, ids=[c[0] for c in CONSTRUCTS])
+def test_constructs_convert_as_before(name, html, md):
+    out, _ = _convert(_page(html))
+    assert out.rstrip("\n") == md
+
+
 @pytest.mark.parametrize("name", list(CASES))
 def test_unclosed_tags_convert_in_linear_time(name):
     _, took = _convert(CASES[name])
