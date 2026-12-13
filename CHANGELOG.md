@@ -6,12 +6,24 @@ semver (no leading `v`) to match the release-tag convention.
 
 ## [Unreleased]
 
+## [0.13.2] — 2026-12-13
+
+A crafted file or page can no longer slow or break a capture through the
+numbers in it. A fix-only release: output is unchanged for every other input.
+
 ### Fixed
 - **A crafted Office or EPUB file can no longer slow or break its extraction
   through a part name.** A part name ending in a long run of digits was
   rescanned from every digit (seconds per name, for each part), and a number
   over 4,300 digits stopped the extraction with an error. Each name is now read
   in one pass, and a number that long sorts after every other part.
+- **A number too long to read no longer aborts a capture.** Python refuses to
+  read a number of more than 4,300 digits, or one written with characters such
+  as "²". A Word heading style carrying such a number, a table column span in an
+  image's table, and the length or port of a request through the egress guard
+  stopped the capture with an error. A Word heading now gets the deepest
+  heading level (or a plain heading), a column span falls back to 1, and the
+  guard refuses the request as malformed.
 
 ## [0.13.1] — 2026-12-12
 
