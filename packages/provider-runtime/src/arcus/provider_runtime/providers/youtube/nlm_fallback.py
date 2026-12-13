@@ -50,7 +50,9 @@ _INSTALL_HINT: Final[str] = (
     f"install it with `uv tool install '{NLM_REQUIREMENT}'`, then run `nlm login`")
 
 _DEFAULT_INGEST_TIMEOUT_SECONDS: Final[int] = 300
-_VERSION_RE = re.compile(r"(\d+)\.(\d+)\.(\d+)")
+# (?<!\d) and \d++: a digit run is tried once, from its first digit (a long run
+# was otherwise rescanned from every digit: quadratic)
+_VERSION_RE = re.compile(r"(?<!\d)(\d++)\.(\d++)\.(\d++)")
 # Version string of the nlm that passed the check (once per process).
 _NLM_VERIFIED: str | None = None
 

@@ -48,6 +48,9 @@ CASES = {
     # gist chrome: lines opening the clone-URLs link with no ")" anywhere after
     # them; [^)]+ ran to the end of the page from each line (gauntlet scan)
     "gist_clone_link": ("fp._strip_spa_chrome('words\\n\\n' + '[Learn more about clone URLs](\\n' * 60000)",),
+    # the nlm version probe on a long digit run (gauntlet scan; the input is the
+    # local CLI's own output, so low exposure)
+    "nlm_version": ("nlm_fallback._VERSION_RE.search('1' * 200000)",),
 }
 
 
@@ -58,7 +61,7 @@ def test_untrusted_text_patterns_are_linear(name):
             from arcus.provider_runtime.providers._shared import figures, file_extract, markdown_text
             from arcus.provider_runtime.providers.html import _athena_fetch_page as fp
             from arcus.provider_runtime.providers.html import slide_deck
-            from arcus.provider_runtime.providers.youtube import vtt
+            from arcus.provider_runtime.providers.youtube import nlm_fallback, vtt
             {call}
         """)
         try:
@@ -100,6 +103,14 @@ def test_pdf_caption_still_read():
     assert figures._CAPTION_RE.match("  _ Fig. 2a  x").group(1) == "Fig. 2a  x"
     assert figures._CAPTION_RE.match("** figure 12 y").group(1) == "figure 12 y"
     assert not figures._CAPTION_RE.match("see Figure 3")
+
+
+@pytest.mark.parametrize("out, want", [
+    ("nlm 0.9.12\n", ("0", "9", "12")), ("v10.2.3.4", ("10", "2", "3")), ("a1.2 3.4.5", ("3", "4", "5")),
+])
+def test_nlm_version_still_read(out, want):
+    from arcus.provider_runtime.providers.youtube import nlm_fallback
+    assert nlm_fallback._VERSION_RE.search(out).groups() == want
 
 
 def test_picture_text_markers_still_found():
