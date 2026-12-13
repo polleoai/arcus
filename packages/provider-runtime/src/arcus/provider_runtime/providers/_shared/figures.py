@@ -25,7 +25,9 @@ PLACEHOLDER = f"[[arcus-figure-{_NONCE}]]"  # un-numbered (Docling's image_place
 _TOKEN = "[[arcus-figure-" + _NONCE + ":{}]]"
 _TOKEN_RE = re.compile(
     r"^[ \t]*\[\[arcus-figure-" + _NONCE + r":(\d+)\]\][ \t]*$", re.MULTILINE)
-_CAPTION_RE = re.compile(r"^\s*(?:\*\*|_)?\s*(fig(?:ure)?\.?\s*\d+[a-z]?\b.*)", re.IGNORECASE)
+# \s*+: possessive, so a whitespace run is not split every way between the two
+# runs around the optional "**"/"_" (quadratic on a line of whitespace)
+_CAPTION_RE = re.compile(r"^\s*+(?:\*\*|_)?\s*+(fig(?:ure)?\.?\s*\d+[a-z]?\b.*)", re.IGNORECASE)
 _BLANK_RUN = re.compile(r"\n{3,}")
 
 

@@ -41,6 +41,13 @@ CASES = {
     # an Office/EPUB zip entry name ending in a long digit run and no ".xml"
     # right after it (entry names come from the uploaded file; gauntlet scan)
     "zip_entry_index": ("file_extract._entry_index('ppt/slides/slide' + '1' * 100000 + 'x.xml')",),
+    # a PDF caption candidate of whitespace: two \s* around an optional "**"/"_"
+    # split the run every way (gauntlet scan)
+    "pdf_caption": ("figures._CAPTION_RE.match('\\n' * 100000)",
+                    "figures._CAPTION_RE.match(' ' * 100000)"),
+    # gist chrome: lines opening the clone-URLs link with no ")" anywhere after
+    # them; [^)]+ ran to the end of the page from each line (gauntlet scan)
+    "gist_clone_link": ("fp._strip_spa_chrome('words\\n\\n' + '[Learn more about clone URLs](\\n' * 60000)",),
 }
 
 
@@ -80,6 +87,19 @@ def test_code_span_escapes_still_read():
         "a \\`b` and `[[x]]`")
     out = markdown_text.sanitize_markdown("see `[[x]]` here")
     assert "[" + markdown_text.ZERO_WIDTH_SPACE + "[" in out
+
+
+def test_gist_clone_link_still_dropped():
+    md = "Intro\n\n[Learn more about clone URLs](https://docs.github.com/x)\n\nBody"
+    out = fp._strip_spa_chrome(md)
+    assert "Learn more about clone URLs" not in out and "Body" in out
+
+
+def test_pdf_caption_still_read():
+    assert figures.caption_after(["img", "**Figure 3:** Results"], 0) == "Figure 3: Results"
+    assert figures._CAPTION_RE.match("  _ Fig. 2a  x").group(1) == "Fig. 2a  x"
+    assert figures._CAPTION_RE.match("** figure 12 y").group(1) == "figure 12 y"
+    assert not figures._CAPTION_RE.match("see Figure 3")
 
 
 def test_picture_text_markers_still_found():
