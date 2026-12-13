@@ -639,7 +639,10 @@ def _strip_spa_chrome(text):
         text = re.sub(r'Clone this repository at <script src="[^"]+"></script>\s*\n?', '', text)
         # "Learn more about clone URLs" markdown link — appears as a
         # standalone line in gist captures, sometimes twice (modal + main).
-        text = re.sub(r'^\[Learn more about clone URLs\]\([^)]+\)\s*$\n?',
+        # [^)\n]++: the target ends on its line (a target never spans lines),
+        # so an unclosed link is not scanned to the end of the page from
+        # every line that opens one (quadratic).
+        text = re.sub(r'^\[Learn more about clone URLs\]\([^)\n]++\)\s*$\n?',
                       '', text, flags=re.MULTILINE)
         return text
 
