@@ -14,8 +14,9 @@ import sys
 import xml.etree.ElementTree as ET
 
 # "FAILED <id> - msg", "ERROR <path>", "SUBFAILED[label] (k=v) <id> - msg": the id is the
-# first word naming a .py file
-SUMMARY = re.compile(r"^(?:FAILED|ERROR|SUBFAILED|XPASS)\b[^\n]*?(\S+\.py(?:::\S+)?)", re.M)
+# first word naming a .py file. (?<!\S): the id is tried from a word's start only
+# (from every position, a long word was rescanned to its end each time: quadratic)
+SUMMARY = re.compile(r"^(?:FAILED|ERROR|SUBFAILED|XPASS)\b[^\n]*?(?<!\S)(\S+\.py(?:::\S+)?)", re.M)
 
 
 def names(bad):
