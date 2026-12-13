@@ -6,6 +6,12 @@ semver (no leading `v`) to match the release-tag convention.
 
 ## [Unreleased]
 
+## [0.13.3] — 2026-12-13
+
+Hostile markup in a web page, a crafted gist page and a crafted PDF caption can
+no longer stall a capture. Found by an automated ReDoS scan (gauntlet). A
+fix-only release: output is unchanged for every other input.
+
 ### Fixed
 - **Two more kinds of hostile text can no longer slow a capture.** A PDF
   caption candidate made of a long run of whitespace was split every way
