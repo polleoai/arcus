@@ -27,6 +27,16 @@ https://github.com/polleoai/arcus/releases/tag/{VERSION}
 
 ---
 
+## X post
+
+<minor and major releases only; patches are not posted. At most 280 characters
+including the link. What users get, in plain words.>
+
+arcus-provider-runtime v{VERSION}: <what users get>.
+https://pypi.org/project/arcus-provider-runtime/{VERSION}/
+
+---
+
 ## Pinned-issue
 
 **arcus-provider-runtime v{VERSION} released — <one-line theme>**
