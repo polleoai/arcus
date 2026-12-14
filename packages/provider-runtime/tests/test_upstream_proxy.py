@@ -1,4 +1,4 @@
-"""#36: guarded fetches go through a caller-set upstream proxy (an egress gate).
+"""Guarded fetches go through a caller-set upstream proxy (an egress gate).
 
 With a URL guard on, arcus ignores every environment and system proxy on
 purpose. A caller that must send all traffic through its own forward proxy

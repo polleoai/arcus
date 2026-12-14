@@ -1,4 +1,4 @@
-"""#19: a site menu that is not marked up as navigation must not lead the capture.
+"""A site menu that is not marked up as navigation must not lead the capture.
 
 jpmorgan.com "insights" pages put a mega-menu before the article: link-card
 lists (a link plus a one-line blurb each) and "Key Links" columns in plain
@@ -267,7 +267,7 @@ def test_fallback_picker_keeps_a_link_list_after_the_title():
     assert "RESOURCE 14" in text
 
 
-# ── #21: the fallback removes page chrome, as html2md does ──────────────────
+# ── the fallback removes page chrome, as html2md does ──────────────────
 # Chrome (nav/header/footer/aside, the ARIA navigation/banner/contentinfo
 # roles, dialogs) is taken out of the DOM before the text is read, whether the
 # picker returns a content element or the whole body.

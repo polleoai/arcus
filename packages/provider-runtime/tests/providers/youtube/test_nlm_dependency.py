@@ -1,4 +1,4 @@
-"""The `nlm` CLI (notebooklm-mcp-cli) is a declared, verified dependency (#11).
+"""The `nlm` CLI (notebooklm-mcp-cli) is a declared, verified dependency.
 
 The YouTube NotebookLM fallback shells out to `nlm`. It must check the
 installed version against the declared range before use and fail with an

@@ -1,4 +1,4 @@
-"""The plain-text fallback keeps prose that mentions sign-in or cookies (#33).
+"""The plain-text fallback keeps prose that mentions sign-in or cookies.
 
 clean_text used to cut any line from "cookie", "sign in", "log in", "sign up"
 or "accept all" to its end, with the line break, in any case. Only a line that

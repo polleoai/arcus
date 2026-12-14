@@ -266,7 +266,7 @@ def to_extraction_result(kind: str, source: str, slug: str, result: DoclingResul
         "structured": True,
         "locators": result.locators,
     }
-    # Docling's text is untrusted (#24): decoded once (its own HTML and
+    # Docling's text is untrusted: decoded once (its own HTML and
     # underscore escapes) and escaped; the title comes from the decoded text.
     from arcus.provider_runtime.providers._shared import markdown_text as _mt
     decoded = _mt.decode_tool_markdown(result.markdown, "docling")

@@ -78,7 +78,7 @@ class TextProvider:
                 source=detection.raw, source_id=detection.raw,
                 title=_title_from(body, path.stem), slug=slug,
             ),
-            # Captured text is untrusted (#24): a markdown file keeps its markdown,
+            # Captured text is untrusted: a markdown file keeps its markdown,
             # sanitised; plain text is escaped so none of it becomes markup.
             text=(_mt.sanitize_markdown(body) if path.suffix.lower() in _MARKDOWN_SUFFIXES
                   else _mt.to_markdown_text(body)),

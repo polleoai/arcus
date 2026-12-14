@@ -1,4 +1,4 @@
-"""HTML table rows -> a GFM pipe table (#30), as html2md.mjs's renderTable does.
+"""HTML table rows -> a GFM pipe table, as html2md.mjs's renderTable does.
 
 Used by the paths that read a web table without html2md: the plain-text
 fallback (cells read from the rendered DOM) and reveal.js slide decks. Each cell

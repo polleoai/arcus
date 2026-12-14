@@ -1,4 +1,4 @@
-"""Article lines that read like site chrome are kept on the rendered path (#34).
+"""Article lines that read like site chrome are kept on the rendered path.
 
 _strip_spa_chrome drops lines equal to chrome labels ("Yes", "No", "Next",
 "Code", "Share", ...). Text in the article's own headings, paragraphs, list

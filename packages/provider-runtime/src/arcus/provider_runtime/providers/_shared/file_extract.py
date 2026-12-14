@@ -608,7 +608,7 @@ def _local(tag):
 
 
 def _part_targets(zf, part):
-    """{r:id: zip entry} from <part>'s relationships part (#3); {} if it is
+    """{r:id: zip entry} from <part>'s relationships part; {} if it is
     missing or unreadable. Targets resolve against the part's folder, or the
     package root when absolute; external targets are skipped."""
     folder, base = posixpath.split(part)
@@ -633,7 +633,7 @@ def _declared_parts(zf, part, item_tag, prefix):
     order, as (item element, zip entry) pairs, keeping only entries under
     <prefix> (worksheets, not chartsheets). None when the relationships don't
     resolve every item to a part in the package, or name one part twice: the
-    caller then pairs by position, as before (#3)."""
+    caller then pairs by position, as before."""
     try:
         root = ET.fromstring(zf.read(part))
     except (KeyError, ET.ParseError, OSError, zipfile.BadZipFile):
@@ -663,7 +663,7 @@ def _numbered_entries(zf, prefix):
 
 def _pptx_slide_entries(zf):
     """Slide parts in deck order: ppt/presentation.xml's slide list through its
-    relationships (#3), else slideN.xml in numeric order."""
+    relationships, else slideN.xml in numeric order."""
     declared = _declared_parts(zf, "ppt/presentation.xml", "sldId", "ppt/slides/")
     if declared is not None:
         return [entry for _, entry in declared]
@@ -672,7 +672,7 @@ def _pptx_slide_entries(zf):
 
 def _xlsx_sheet_entries(zf):
     """(name, worksheet part) in workbook order: xl/workbook.xml's sheet list
-    through its relationships (#3), chartsheets left out; else names in
+    through its relationships, chartsheets left out; else names in
     declaration order paired by position with sheetN.xml in numeric order.
     Worksheet parts no sheet points at follow, as SheetN."""
     declared = _declared_parts(zf, "xl/workbook.xml", "sheet", "xl/worksheets/")
@@ -704,7 +704,7 @@ def _pptx_units(filepath):
 def _xlsx_units(filepath):
     """Per-sheet text from an xlsx, labelled with each sheet's name in workbook
     order (stdlib path). Names map to sheet parts through the workbook's
-    relationships (#3); a workbook without them is paired by position."""
+    relationships; a workbook without them is paired by position."""
     try:
         with zipfile.ZipFile(filepath) as zf:
             pairs = _xlsx_sheet_entries(zf)
@@ -958,7 +958,7 @@ def _extract_epub(filepath):
     formatting correctly — much better than our tag-stripping fallback.
     The fallback walks .xhtml/.html files in name order (close-enough
     reading order) and converts each with html2md (headings, lists and tables
-    kept, #30), or strips its tags when node is missing.
+    kept), or strips its tags when node is missing.
 
     EPUB chapter files aren't a stable, user-meaningful locator unit, so
     units=[]/unit_key=None — but `tier` is recorded for the structured

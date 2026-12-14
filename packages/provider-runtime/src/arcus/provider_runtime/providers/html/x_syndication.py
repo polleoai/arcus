@@ -98,7 +98,7 @@ def parse(d: dict, tid: str) -> dict:
             replacements[m["url"]] = ""  # media links; the images are listed separately
 
     text = _TCO.sub(lambda m: replacements.get(m.group(0), m.group(0)), text)
-    text = escape_md_text(html.unescape(text).strip())  # decoded once, then text stays text (#23)
+    text = escape_md_text(html.unescape(text).strip())  # decoded once, then text stays text
     if text.endswith("…") and not truncated:
         truncated, signal = True, "ellipsis"
 
@@ -107,7 +107,7 @@ def parse(d: dict, tid: str) -> dict:
         who = escape_md_text((quoted.get("user") or {}).get("screen_name", ""))
         qtext = escape_md_text(html.unescape(_TCO.sub("", quoted["text"])).strip())
         text += f"\n\n> @{who}: {qtext}" if who else f"\n\n> {qtext}"
-        text = break_field_seps(text)  # pieces joined: no "::" (#25)
+        text = break_field_seps(text)  # pieces joined: no "::"
 
     images = []
     for p in d.get("photos") or []:

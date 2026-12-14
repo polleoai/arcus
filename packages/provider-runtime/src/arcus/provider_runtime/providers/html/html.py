@@ -7,7 +7,7 @@ Dispatch:
     so cache_hit_exists() works without a metadata round-trip. The page's actual
     <title> goes in frontmatter, not in the slug.
   - extract() — dispatches by `is_xcom`. Generic path wraps fetch_page (returns
-    str; a PageText whose `videos` become extractor_detail["videos"], #29). XCom path wraps fetch_x_tweet (returns {text, images}); the images
+    str; a PageText whose `videos` become extractor_detail["videos"]). XCom path wraps fetch_x_tweet (returns {text, images}); the images
     list rides as extractor_detail since arcus has no inline-image storage.
 """
 
@@ -79,7 +79,7 @@ def _derive_title(body: str, fallback_slug: str) -> str:
         stripped = raw.strip()
         if not stripped:
             continue
-        cleaned = unescape_md_text(_HEADING_PREFIX.sub("", stripped).strip())  # plain text (#23)
+        cleaned = unescape_md_text(_HEADING_PREFIX.sub("", stripped).strip())  # plain text
         if cleaned:
             return cleaned[:80]
     return fallback_slug
@@ -145,7 +145,7 @@ class HtmlProvider:
                 error=f"fetch_page raised: {e}",
             )
 
-        # The page's embedded videos (#29) and audio (#32), from fetch_page's
+        # The page's embedded videos and audio, from fetch_page's
         # PageText: listed in extractor_detail["videos"] / ["audio"] only when
         # there are any.
         def media(name):

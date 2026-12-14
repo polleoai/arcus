@@ -1,4 +1,4 @@
-"""#38: an opt-in honest user agent on every fetch path.
+"""An opt-in honest user agent on every fetch path.
 
 By default arcus presents several agents (a Chrome string on the rendered
 path, "Athena/1.0", "arcus/0.1 (PdfProvider)", ...), and some sites rely on

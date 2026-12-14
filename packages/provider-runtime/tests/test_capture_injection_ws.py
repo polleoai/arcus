@@ -1,4 +1,4 @@
-"""#24 (security review): an inline Dataview query can't hide behind whitespace.
+"""An inline Dataview query can't hide behind whitespace.
 
 Code-span content that starts with a line ending or any Unicode space before
 "=" / "$=" still runs as a query (CommonMark turns line endings into spaces;

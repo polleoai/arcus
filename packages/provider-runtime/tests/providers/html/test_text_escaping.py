@@ -1,4 +1,4 @@
-"""#23 (gauntlet F-AR-011): text on a captured page must stay text in the note.
+"""Text on a captured page must stay text in the note.
 
 Entities are decoded once, in text only; text is escaped for markdown (<, [,
 ], backslash, and an & that would start an entity), so it can never become

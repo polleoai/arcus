@@ -70,7 +70,7 @@ def _guarded(url: str):
 
 def _opts(opts: dict[str, Any], proxy) -> dict[str, Any]:
     ua = fetch_policy.current_user_agent()
-    if ua is not None:  # the caller's agent, on every yt-dlp request (#38)
+    if ua is not None:  # the caller's agent, on every yt-dlp request
         opts = {**opts, "http_headers": {**(opts.get("http_headers") or {}), "User-Agent": ua}}
     return url_guard.guarded_ytdlp_opts(opts, proxy) if proxy is not None else opts
 
@@ -80,8 +80,8 @@ def _apply_agent(ydl: Any) -> list:
     sends. yt-dlp's extractors set their own per-request User-Agent (the
     YouTube clients do), which beats the ``http_headers`` option, so the
     agent is set where requests are sent: ``ydl.urlopen``, which the
-    extractors and the downloaders all use (#38). robots.txt and the rate
-    limit (#37) are applied there too. yt-dlp wraps exceptions raised during
+    extractors and the downloaders all use. robots.txt and the rate
+    limit are applied there too. yt-dlp wraps exceptions raised during
     extraction, so a robots refusal is also recorded in the returned list,
     for the caller to raise as itself (``_raise_recorded``)."""
     refused: list = []
@@ -99,7 +99,7 @@ def _apply_agent(ydl: Any) -> list:
             req = Request(req)
         url = req.get_full_url() if isinstance(req, urllib.request.Request) else req.url
         try:
-            fetch_rules.before_request(url)  # robots.txt and the rate limit (#37)
+            fetch_rules.before_request(url)  # robots.txt and the rate limit
         except fetch_rules.RobotsDisallowedError as e:
             refused.append(e)
             raise

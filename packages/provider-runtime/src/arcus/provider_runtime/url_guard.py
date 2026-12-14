@@ -550,7 +550,7 @@ def urlopen(req: urllib.request.Request | str, timeout: float | None = None) -> 
         # ProxyHandler({}): no environment or system proxy may route a
         # guarded fetch (HTTP(S)_PROXY, NO_PROXY, macOS proxy exceptions).
         # The pinned handlers resolve each connection's host once, check every
-        # address and connect only to a checked one — on every hop (#27).
+        # address and connect only to a checked one — on every hop.
         resp = urllib.request.build_opener(
             urllib.request.ProxyHandler({}), _GuardedRedirectHandler(guard),
             _PinnedHTTPHandler(guard, upstream),

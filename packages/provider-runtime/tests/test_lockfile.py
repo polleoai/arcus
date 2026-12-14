@@ -1,4 +1,4 @@
-"""uv.lock records the workspace member at its pyproject version (#12).
+"""uv.lock records the workspace member at its pyproject version.
 
 `uv run --frozen` ignores the member's version, so a stale lock goes
 unnoticed; this check fails the suite (and the release gate) instead.

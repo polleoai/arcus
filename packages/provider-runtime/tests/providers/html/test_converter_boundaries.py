@@ -1,4 +1,4 @@
-"""#20: each html2md converter pattern must match only its own element.
+"""Each html2md converter pattern must match only its own element.
 
 The open-tag patterns used to match by prefix (<b ~ <button>/<br>, <i ~
 <input>/<ins>, <em ~ <embed>, <li ~ <link>, <a ~ <area>) and attribute names by

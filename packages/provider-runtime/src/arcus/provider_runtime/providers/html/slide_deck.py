@@ -44,7 +44,7 @@ from .._shared.html_table import span, table_blocks
 _REVEAL_ROOT_RE = re.compile(r'class\s*=\s*["\'][^"\']*\breveal\b', re.IGNORECASE)
 _SECTION_OPEN_RE = re.compile(r"<section\b", re.IGNORECASE)
 _MIN_SLIDES = 3
-_INDENT = "\ue005"          # list indentation (#31), spaces once a slide's text is clean
+_INDENT = "\ue005"          # list indentation, spaces once a slide's text is clean
 _LIST_MAX_DEPTH = 10
 _LIST_MAX_NUMBER = 999999999
 
@@ -71,9 +71,9 @@ class _DeckParser(HTMLParser):
         self._has_child: list[bool] = []
         self._buf: list[str] = []          # text buffer for the innermost section
         self._skip = 0                     # >0 while inside script/style/aside
-        # Open tables (#30), innermost last: rows of cells, caption and stray text.
+        # Open tables, innermost last: rows of cells, caption and stray text.
         self._tables: list[dict] = []
-        # Open lists (#31), innermost last; `over` counts lists past the depth cap.
+        # Open lists, innermost last; `over` counts lists past the depth cap.
         self._lists: list[dict] = []
         self._lists_over = 0
         self._last_li: tuple[list[str], int] | None = None   # the last item marker emitted
@@ -95,7 +95,7 @@ class _DeckParser(HTMLParser):
         return t["caption"] if t["in_caption"] else t["stray"]
 
     def _list_tag(self, tag: str, attrs, end: bool) -> bool:
-        """List structure (#31): a child list is indented under its parent item
+        """List structure: a child list is indented under its parent item
         by the parent marker's width, an <ol> is numbered (start, value and
         reversed honoured). True when the tag was a list part."""
         if tag in ("ul", "ol"):
@@ -121,7 +121,7 @@ class _DeckParser(HTMLParser):
                         n = value if value is not None else n
                         target[i] = lead + f"{max(n, 0)}. "
                         n -= 1
-                # A blank line after a list (#26): text right after it would
+                # A blank line after a list: text right after it would
                 # otherwise be a lazy continuation of its last item. After a
                 # child list, text that follows is its parent item's, indented.
                 self._emit("\n" if self._lists else "\n\n")
@@ -188,7 +188,7 @@ class _DeckParser(HTMLParser):
         self._emit("\n\n" + md + "\n\n")
 
     def _table_tag(self, tag: str, attrs, end: bool) -> bool:
-        """Table structure (#30); True when the tag was a table part."""
+        """Table structure; True when the tag was a table part."""
         if tag == "table":
             if not end:
                 if self._tables:
@@ -283,7 +283,7 @@ class _DeckParser(HTMLParser):
     def handle_data(self, data):
         if self._skip or self._section_depth == 0:
             return
-        # Already decoded (convert_charrefs); page text stays text (#23).
+        # Already decoded (convert_charrefs); page text stays text.
         data = data.replace(_INDENT, "")
         if data.strip():
             self._last_li = None
@@ -302,8 +302,8 @@ def _clean(text: str) -> str:
         if not ln and (not out or not out[-1]):
             continue
         out.append(ln)
-    # List indentation (#31) is a mark until here, so the trims above keep it.
-    return break_field_seps("\n".join(out).strip()).replace(_INDENT, " ")  # pieces joined: no "::" (#25)
+    # List indentation is a mark until here, so the trims above keep it.
+    return break_field_seps("\n".join(out).strip()).replace(_INDENT, " ")  # pieces joined: no "::"
 
 
 def looks_like_slide_deck(html_text: str) -> bool:

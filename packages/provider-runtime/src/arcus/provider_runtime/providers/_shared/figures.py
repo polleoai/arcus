@@ -124,7 +124,7 @@ def _to_png(data: bytes, max_pixels: float = float("inf")) -> tuple[bytes, int, 
 
 
 def _alt(caption: str, n: int) -> str:
-    # The caption is document text (#24): plain, then escaped as markdown text.
+    # The caption is document text: plain, then escaped as markdown text.
     from arcus.provider_runtime.providers._shared.markdown_text import escape_md_text, unescape_md_text
     text = re.sub(r"\s+", " ", unescape_md_text(caption)).strip() or f"Figure {n}"
     return escape_md_text(text.replace("[", "(").replace("]", ")")[:200])

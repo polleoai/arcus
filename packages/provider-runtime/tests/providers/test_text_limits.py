@@ -1,4 +1,4 @@
-"""Nothing is truncated silently (#18).
+"""Nothing is truncated silently.
 
 PDF tiers return the whole text (size is bounded by PdfLimits.max_pages).
 The docs tiers keep an explicit, documented cap — ExtractionLimits.max_text_chars —
