@@ -45,7 +45,7 @@ dev = ["pytest>=8", "pytest-mock>=3.12", "ruff>=0.4"]
 html = ["playwright>=1.48"]
 # PdfProvider — pymupdf4llm is the primary extractor; pdftotext is the
 # subprocess fallback (system binary, not a pip dep). Capped below 2: the 2.x
-# layout engine drops figures and caption text (jivebug/arcus#15).
+# layout engine drops figures and caption text.
 pdf = ["pymupdf4llm>=0.0.10,<2"]
 # Office extractors used by file_extract.py's docx/xlsx/pptx/epub paths.
 # Athena's PdfProvider lift keeps these reachable even though arcus's

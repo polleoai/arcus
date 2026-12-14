@@ -1,5 +1,4 @@
-"""Malformed proxied requests get a 400 and never kill a handler thread
-(jivebug/arcus#16, gauntlet F-AR-009)."""
+"""Malformed proxied requests get a 400 and never kill a handler thread."""
 
 from __future__ import annotations
 
