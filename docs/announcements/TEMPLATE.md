@@ -30,9 +30,27 @@ https://github.com/polleoai/arcus/releases/tag/{VERSION}
 ## X post
 
 <minor and major releases only; patches are not posted. At most 280 characters
-including the link. What users get, in plain words.>
+including the link. Covers the gap since the release last announced on
+LinkedIn ({LINKEDIN_LAST}, from PGM's reply to the release request): name the
+range and the top changes in plain words; the link carries the rest.>
 
-arcus-provider-runtime v{VERSION}: <what users get>.
+arcus-provider-runtime v{VERSION}, everything since {LINKEDIN_LAST}: <top change>, <top change>.
+https://pypi.org/project/arcus-provider-runtime/{VERSION}/
+
+---
+
+## LinkedIn post
+
+<minor and major releases only. Covers the same gap as the X post, in full:
+every user-facing change in the CHANGELOG entries from {LINKEDIN_LAST} up to
+this release, in plain words.>
+
+arcus-provider-runtime v{VERSION} is out. Since {LINKEDIN_LAST} (announced
+{LINKEDIN_LAST_DATE}):
+
+- <user-facing change, with the version that brought it>
+- <user-facing change>
+
 https://pypi.org/project/arcus-provider-runtime/{VERSION}/
 
 ---
