@@ -30,27 +30,36 @@ https://github.com/polleoai/arcus/releases/tag/{VERSION}
 ## X post
 
 <minor and major releases only; patches are not posted. At most 280 characters
-including the link. Covers the gap since the release last announced on
-LinkedIn ({LINKEDIN_LAST}, from PGM's reply to the release request): name the
-range and the top changes in plain words; the link carries the rest.>
+including the link. One theme first: what a reader can now do and why it
+matters. Then the top proof points from the gap since the release last
+announced on LinkedIn ({LINKEDIN_LAST}, from PGM's reply to the release
+request). No version-by-version list.>
 
-arcus-provider-runtime v{VERSION}, everything since {LINKEDIN_LAST}: <top change>, <top change>.
+arcus turns any URL or file into clean Markdown for your LLM pipeline. Since
+{LINKEDIN_LAST}: <proof point>, <proof point>, <proof point>.
 https://pypi.org/project/arcus-provider-runtime/{VERSION}/
 
 ---
 
 ## LinkedIn post
 
-<minor and major releases only. Covers the same gap as the X post, in full:
-every user-facing change in the CHANGELOG entries from {LINKEDIN_LAST} up to
-this release, in plain words.>
+<minor and major releases only. Theme first, like the X post, with room to
+explain: open with the problem the reader has, say what arcus now does about
+it, then two to four themes grouped from every CHANGELOG entry since
+{LINKEDIN_LAST}, two lines each. Leave out changes that serve none of the
+themes. Close with the install line and the link. If the gap has no theme,
+say so in the release request; the post can wait for the next minor.>
 
-arcus-provider-runtime v{VERSION} is out. Since {LINKEDIN_LAST} (announced
-{LINKEDIN_LAST_DATE}):
+<The problem, in one or two sentences.>
 
-- <user-facing change, with the version that brought it>
-- <user-facing change>
+<What arcus now does about it, since {LINKEDIN_LAST} (announced
+{LINKEDIN_LAST_DATE}).>
 
+- **<Theme 1>:** <what the reader gets, in two lines>
+- **<Theme 2>:** <...>
+- **<Theme 3>:** <...>
+
+pip install arcus-provider-runtime
 https://pypi.org/project/arcus-provider-runtime/{VERSION}/
 
 ---
