@@ -74,6 +74,8 @@ arcus --list-providers             # show registered provider kinds
 `std::string` or `Vec::new()` copied from a note doesn't compile until they are
 removed. A Dataview query of your own that joins values with a colon, or joins the
 text of list items, can still put something active together that arcus can't see.
+Only notes captured with 0.13.4 or later are protected, and the inline code of
+plugins other than Templater and Dataview isn't covered.
 See the [integration guide](docs/integration-guide.md).
 
 ## Exit codes

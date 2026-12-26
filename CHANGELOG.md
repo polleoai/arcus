@@ -6,6 +6,57 @@ semver (no leading `v`) to match the release-tag convention.
 
 ## [Unreleased]
 
+## [0.13.4] — 2026-12-29
+
+A security release. Text from a captured page or file could still become live
+content in a note. **The output changes:** captured text, code blocks included,
+can now hold an invisible character (U+200B).
+
+### Security
+- **A web page could put live content into its note:** an HTML tag, an embed of
+  another note, a code block that a plugin runs, or a Templater command.
+  Affects 0.13.3 and earlier.
+- **The note's properties (frontmatter) were not escaped.** A page's or file's
+  title and other details could carry a Templater command, or Markdown that a
+  Dataview table draws. This applied to every source type and to the notes
+  written for failed captures. Affects 0.13.3 and earlier.
+- **A web address given to arcus could do the same** in the note of a slide deck
+  or of a failed capture.
+- **Inline Dataview queries** in the source's text, code or maths could stay
+  live in the note. Affects at least web pages, text and Markdown files, 0.13.3
+  and earlier.
+- **A captured text could set a file's properties**, if a caller wrote
+  `ExtractionResult.text` into a file that has none. Notes written by arcus have
+  their own properties and were not affected.
+
+### Changed
+- One last step now goes over the finished text of every source, so no
+  earlier step can bring live content back. It covers
+  `ExtractionResult.text`, its segments, the JSON file and the note.
+- **Code blocks can hold an invisible character (U+200B).** `#include <stdlib.h>`
+  or `List<String>` copied from a note doesn't compile until it is removed. On
+  400 real documentation pages this touched 12% of the code blocks.
+- In a link's address outside code, `$=` is written `%24=`, and more characters
+  are percent-encoded. The address leads to the same page.
+- Near a line like `[name]: address`, some `=` and `]` in addresses are
+  percent-encoded too, in code as well. Most pages read that the same; a server
+  may not take an encoded `=` for the sign between a name and its value.
+- A text never begins with `---`. A line across at the very top becomes `***`,
+  which looks the same.
+- A value in a note's properties can differ from the one in the JSON file by the
+  same invisible character. The JSON's `metadata` has the true value.
+- An ordinary page takes as long as before. The largest of the 400 sample pages
+  takes about twice as long (0.37 s instead of 0.18 s, without the download).
+- The release workflow names every action by its full commit and builds with
+  tools fixed by version and hash. The same commit gives the same files.
+
+### Not covered
+- Notes captured with an earlier version stay as they are. Capture the source
+  again with `--force` to replace one.
+- Inline code of plugins other than Templater and Dataview.
+- `metadata` and `extractor_detail` in the JSON are the source's plain text:
+  escape them before you write them into a note or a page.
+
 ## [0.13.3] — 2026-12-13
 
 Hostile markup in a web page, a crafted gist page and a crafted PDF caption can

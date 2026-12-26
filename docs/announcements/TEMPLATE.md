@@ -29,35 +29,29 @@ https://github.com/polleoai/arcus/releases/tag/{VERSION}
 
 ## X post
 
-<minor and major releases only; patches are not posted. At most 280 characters
-including the link. One theme first: what a reader can now do and why it
-matters. Then the top proof points from the gap since the release last
-announced on LinkedIn ({LINKEDIN_LAST}, from PGM's reply to the release
-request). No version-by-version list.>
+<every public release, patches included. At most 280 characters including the
+link. A plain list: the problems resolved, then the improvements. A minor or
+major covers everything since the release last announced on LinkedIn
+({LINKEDIN_LAST}).>
 
-arcus turns any URL or file into clean Markdown for your LLM pipeline. Since
-{LINKEDIN_LAST}: <proof point>, <proof point>, <proof point>.
-https://pypi.org/project/arcus-provider-runtime/{VERSION}/
+arcus {VERSION}
+Fixed: <problem>, <problem>
+Improved: <improvement>
+https://github.com/polleoai/arcus/releases/tag/{VERSION}
 
 ---
 
 ## LinkedIn post
 
-<minor and major releases only. Theme first, like the X post, with room to
-explain: open with the problem the reader has, say what arcus now does about
-it, then two to four themes grouped from every CHANGELOG entry since
-{LINKEDIN_LAST}, two lines each. Leave out changes that serve none of the
-themes. Close with the install line and the link. If the gap has no theme,
-say so in the release request; the post can wait for the next minor.>
+<minor and major releases only. A plain list of the problems resolved, then the
+improvements made, since {LINKEDIN_LAST}. One line each: who it affected, what
+the reader gets. Then what the reader has to do, and the link.>
 
-<The problem, in one or two sentences.>
+Fixed
+- <problem, and who it affected>
 
-<What arcus now does about it, since {LINKEDIN_LAST} (announced
-{LINKEDIN_LAST_DATE}).>
-
-- **<Theme 1>:** <what the reader gets, in two lines>
-- **<Theme 2>:** <...>
-- **<Theme 3>:** <...>
+Improved
+- <improvement>
 
 pip install arcus-provider-runtime
 https://pypi.org/project/arcus-provider-runtime/{VERSION}/

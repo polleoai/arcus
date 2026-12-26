@@ -176,6 +176,11 @@ images   = payload.get("extractor_detail", {}).get("images", [])
 - **Only what Obsidian itself, Templater and Dataview run is covered.** Other
   plugins' inline code (`INPUT[…]`, `` `button-…` ``, `` `dice: …` ``) stays as
   it is.
+- **Notes captured with 0.13.3 or earlier are not changed.** Capture the source
+  again with `--force` to replace one.
+- **The last step is not a cleaner for raw Markdown.** It expects text that a
+  provider has already escaped. A provider of your own, or a caller that builds
+  an `ExtractionResult` by hand, escapes the source's text first.
 - **The note's frontmatter has the same split** in `<%`, in `$=`, in every value
   behind every backslash and before some colons, with a `$` or without, and wherever a
   value would act when a table draws it, so a value there can differ from the

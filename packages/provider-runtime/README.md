@@ -35,6 +35,13 @@ result = Factory().run("https://example.com/article", out_dir="./out")
 # result.metadata_path  → ./out/<slug>.json (segments, timing, provenance)
 ```
 
+**The text is made inert for notes.** It can hold invisible characters
+(U+200B), in code blocks too: `#include <stdlib.h>` or `List<String>` copied
+from a note doesn't compile until they are removed. Only notes captured with
+0.13.4 or later are protected, and the inline code of plugins other than
+Templater and Dataview isn't covered. See the
+[integration guide](https://github.com/polleoai/arcus/blob/main/docs/integration-guide.md).
+
 One `Factory.run()` entry point dispatches to the right provider by inspecting
 the input. Providers live under
 `arcus.provider_runtime.providers.<kind>/` and are individually registerable.
