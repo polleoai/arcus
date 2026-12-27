@@ -63,7 +63,7 @@ Requires:
 ```bash
 arcus <youtube-url>                # writes <slug>.md + .json to ./out/
 arcus <url> --out /path/to/dir
-arcus <url> --force                # re-extract even if cached
+arcus <url> --force                # re-extract even if cached (a note you edited is kept)
 arcus --probe <url>                # show which provider would run
 arcus --check                      # tool environment + auth status
 arcus --list-providers             # show registered provider kinds
@@ -103,7 +103,7 @@ out/
     extract-log.ndjson    every event from every run
 ```
 
-Failed runs leave a stub `.md` with `status: failed` + the URL + a retry hint, so no work is lost on disk.
+Failed runs leave a stub `.md` with `status: failed` + the URL + a retry hint, so no work is lost on disk. A note you changed is never written over: the new one gets a second name.
 
 ## Architecture
 

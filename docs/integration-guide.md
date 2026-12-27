@@ -200,12 +200,17 @@ images   = payload.get("extractor_detail", {}).get("images", [])
   Arcus's built-in cache-hit behavior across runs; pass a `TemporaryDirectory`
   (as above) if you only want the in-memory payload and will persist it
   yourself.
-- **`force=True`** re-extracts even on a cache hit.
+- **`force=True`** re-extracts even on a cache hit. It replaces the note only if
+  that is still as arcus wrote it, by the `.json` beside it. A note that was
+  edited, or whose `.json` is gone, stays, and the new one is written as
+  `<slug>--<hash>.md`: read the path from the `success` event. Changed pictures
+  are told by their size.
 - **Arcus is chatty on stderr/stdout** (Playwright, yt-dlp). If that pollutes
   your output, redirect FDs around the `factory.run()` call (Athena wraps it in
   a `_silence_fds()` context manager).
 - **`factory.run` never raises** for provider failures — it returns a non-zero
-  exit code and writes a `status: failed` stub. Check the exit code.
+  exit code and writes a `status: failed` stub. Check the exit code. A finished
+  note is never replaced by a stub: then only the `failed` event tells.
 
 ### Restricting which URLs Arcus fetches (URL guard)
 
@@ -589,7 +594,7 @@ Per-event fields (all keys are **snake_case** — `source_id`, `md_path`,
 | `extracting` | `kind`, `source_id` | no | Progress; likewise not always emitted. |
 | `cache_hit` | `kind`, `source_id`, `slug`, `md_path`, `json_path` | **yes** | Result served from cache. `md_path`/`json_path` are **absolute** and point at the cached files. |
 | `success` | `kind`, `source_id`, `slug`, `md_path`, `json_path` | **yes** | Freshly extracted. `md_path`/`json_path` are **absolute** paths to the just-written files. |
-| `failed` | `kind`, `source_id`, `slug?`, `error` | **yes** | The `error` string describes the failure; the **process exit code** conveys the failure *class* (retryable vs permanent — see exit codes). The "no provider matched" failure carries `raw` + `error` instead of `kind`/`source_id`. |
+| `failed` | `kind`, `source_id`, `slug?`, `error` | **yes** | The `error` string describes the failure; the **process exit code** conveys the failure *class* (retryable vs permanent — see exit codes). The "no provider matched" failure carries `raw` + `error` instead of `kind`/`source_id`. An extra `warning` says that no stub was written, so as not to replace the note that is there. |
 
 `kind` ∈ `youtube | pdf | docs | text | image | html`.
 

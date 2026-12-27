@@ -29,6 +29,20 @@ can now hold an invisible character (U+200B).
   `ExtractionResult.text` into a file that has none. Notes written by arcus have
   their own properties and were not affected.
 
+### Fixed
+- **A second capture could write over a note that you had changed.** Without
+  `--force` this happened to a note whose properties you had taken out or
+  changed, and to a failure note with your own words in it. A renamed note could
+  lose its pictures, and a folder of yours named `<name>.figures` could be
+  deleted. With `--force`, edits were lost, and a failed capture replaced the
+  finished note. Now arcus replaces only what is still as it wrote it. Else your
+  files stay, and the new note is written as `<name>--<hash>.md`. Where that isn't
+  possible, nothing is written and the run says so. Affects 0.13.3 and earlier.
+- A date that doesn't exist (`2026-02-30`) in the properties of a note with the
+  same name ended the run with a Python error.
+- A failed capture that can't leave its failure note says so: `warning` in the
+  `failed` event.
+
 ### Changed
 - One last step now goes over the finished text of every source, so no
   earlier step can bring live content back. It covers

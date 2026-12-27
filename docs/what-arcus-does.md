@@ -97,6 +97,12 @@ no work is lost and the caller always has something to inspect.
 - **Single source.** One URL or file path per call; no multi-source result shape.
 - **Deterministic on disk.** Re-running the same input is a cache hit (unless you
   pass `force`) — the writer checks the predicted slug + `source_id`.
+- **Your own words stay.** arcus replaces a note (a failure note, or with `force`
+  a finished one) only if note and pictures are still as it wrote them. Did you
+  edit the note, take its properties out, or draw on a picture? Then your files
+  stay, and the new note gets a second name, `<slug>--<hash>.md`. The same if you
+  renamed a note that shows pictures. The `.json` is arcus's own file: a key that
+  you add is noticed, a value that you change in it may not be.
 - **One output name per source.** Two inputs whose slugs collide (two different
   `paper.pdf` files or URLs, two pages differing only in the query string) never
   overwrite each other: the first keeps `<slug>.md`, later ones are written as
