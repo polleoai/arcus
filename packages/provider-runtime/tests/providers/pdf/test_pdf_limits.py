@@ -257,7 +257,8 @@ def test_document_text_cannot_inject_figure_markers(tmp_path):
 
 # ── 5. symlinked figures dir ────────────────────────────────────────────────
 
-def test_symlinked_figures_dir_is_replaced_not_followed(tmp_path):
+def test_symlinked_figures_dir_is_neither_followed_nor_replaced(tmp_path):
+    """The link is not arcus's: it stays, and the note and its pictures get a second name."""
     victim = tmp_path / "victim"
     victim.mkdir()
     (victim / "keep.txt").write_text("precious")
@@ -270,9 +271,16 @@ def test_symlinked_figures_dir_is_replaced_not_followed(tmp_path):
     assert Factory(registry=reg).run(str(pdf), out_dir=out) == 0
     assert (victim / "keep.txt").read_text() == "precious"
     assert sorted(p.name for p in victim.iterdir()) == ["keep.txt"]
-    fig_dir = out / "paper.figures"
+    link = out / "paper.figures"
+    assert link.is_symlink() and link.resolve() == victim.resolve()
+    [note] = out.glob("*.md")
+    assert note.stem.startswith("paper--")
+    fig_dir = note.with_suffix(".figures")
     assert fig_dir.is_dir() and not fig_dir.is_symlink()
     assert len(list(fig_dir.glob("*.png"))) == 2
+    assert note.read_text().count(f"({fig_dir.name}/") + note.read_text().count(f"[[{fig_dir.name}/") == 2
+    assert sorted(p.name for p in out.iterdir() if p.name != ".log") == sorted(
+        [link.name, note.name, fig_dir.name, note.with_suffix(".json").name])
 
 
 # ── budget fails closed; page cap bounds the measuring itself ───────────────
