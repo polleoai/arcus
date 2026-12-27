@@ -364,8 +364,9 @@ def test_fetch_page_keeps_code_blocks_tables_and_media(fetched):
     # Code keeps its indentation and every line, even ones that read like page chrome.
     assert "```\ndef f(x):\n    if x:\n        return 1\n#\nYes\nNext\n```" in fetched, fetched
     assert "- step\n  - sub\n\n    ```\n    if a:\n        b()\n    ```" in fetched, fetched
-    # Links in code are shown as written, not resolved against the page.
-    assert "```\n![i](./a.png)\n[l](./doc/x)\n```" in fetched, fetched
+    # Links in code are shown as written, not resolved against the page; "![" is
+    # split by U+200B (see the integration guide).
+    assert "```\n!\u200b[i](./a.png)\n[l](./doc/x)\n```" in fetched, fetched
     assert "- video\n\n  [Video: Clip](https://www.youtube.com/watch?v=dQw4w9WgXcQ)" in fetched, fetched
     assert "| Name | Score |\n| --- | --- |\n| A | 1 |" in fetched, fetched
 
