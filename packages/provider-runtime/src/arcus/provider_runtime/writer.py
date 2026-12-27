@@ -121,7 +121,8 @@ def _may_replace(out_dir: Path, slug: str, source_id: str, finished: bool) -> bo
 def _is_untouched(text: str, data: dict[str, Any]) -> bool:
     """Is `text`, to the letter, the note that arcus wrote together with the JSON
     `data`? Either as this version writes it or as an earlier one did: values and
-    text without the last step, and up to 0.9.0 the title without escapes."""
+    text without the last step, up to 0.9.0 the title without escapes, and up to
+    0.4.0 the title above a text with a heading of its own too."""
     fm, true = _read_frontmatter(text), _properties(data)
     head = f"---\n{_yaml(fm)}---\n"
     if not text.startswith(head):
@@ -133,7 +134,11 @@ def _is_untouched(text: str, data: dict[str, Any]) -> bool:
     heading = escape_md_text(title)
     if fm == _note_value(true) and body == final_markdown(_body(heading, data["text"])):
         return True
-    return fm == true and body in [_body(h, data["text"]) for h in (heading.replace("\u200b", ""), title)]
+    old = [_body(heading.replace("\u200b", ""), data["text"])]
+    if old[0]:
+        old.append(f"\n# {title}\n\n{data['text'].strip()}\n")
+    # `text` was read with every line end as \n.
+    return fm == true and body in [b.replace("\r\n", "\n").replace("\r", "\n") for b in old]
 
 
 def _properties(data: dict[str, Any]) -> dict[str, Any]:
