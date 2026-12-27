@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 import tempfile
 import traceback
+from dataclasses import replace
 from pathlib import Path
 
 from .log import EventLogger, now_iso
@@ -95,20 +96,7 @@ class Factory:
             else None
         )
         if hit_md is not None:
-            # `hit_md` is the ACTUAL matched file (already resolved), which may
-            # be a disambiguated form `<slug>--<hash>.md` — not the bare slug.
-            # Derive the .json sibling from it so the emitted paths point to
-            # files that genuinely exist on disk (R7).
-            hit_json = hit_md.with_suffix(".json")
-            logger.stage(
-                "cache_hit",
-                kind=provider_obj.kind,
-                source_id=detection.source_id,
-                slug=hit_md.stem,
-                md_path=str(hit_md),
-                json_path=str(hit_json.resolve()),
-            )
-            return EXIT_CODES["SUCCESS"]
+            return self._cache_hit(logger, provider_obj, detection, hit_md)
 
         # Sanitize source_id for use as a tempdir prefix — URLs and local
         # paths both contain '/' which mkdtemp interprets as a path separator.
@@ -120,10 +108,10 @@ class Factory:
             # Claim the output name before extracting: two sources whose
             # slugs collide (two `paper.pdf`) must never share md/json/figures.
             try:
-                claimed = (claim_slug(out_dir, predicted_slug, detection.source_id)
+                claimed = (claim_slug(out_dir, predicted_slug, detection.source_id, finished=force)
                            if predicted_slug else None)
             except SlugTakenError as e:
-                return self._refused_write(logger, provider_obj, detection, e)
+                return self._refused_write(logger, provider_obj, detection, e, e.slug)
             context = ExtractionContext(
                 out_dir=out_dir,
                 slug=claimed,
@@ -144,24 +132,17 @@ class Factory:
                 refused = isinstance(e, UrlRefusedError)
                 exit_code = EXIT_CODES["URL_REFUSED" if refused else "PROVIDER_PRIMARY_FAILED"]
                 extra = {"refused_url": e.url} if refused else {"traceback": traceback.format_exc()}
-                logger.stage(
-                    "failed",
-                    kind=provider_obj.kind,
-                    source_id=detection.source_id,
-                    error=str(e) if refused else f"unhandled: {e}",
-                    **extra,
-                )
                 # `detection.source_id` may be a full URL (remote providers),
                 # which contains '/' and would make write_failure_stub's
                 # `<slug>.md` write blow up with FileNotFoundError — escaping
                 # the never-crash guarantee. Sanitize to a filesystem-safe
                 # slug, and wrap the stub write so a stub-write failure can
-                # NEVER re-raise out of this path (the `failed` event has
-                # already been emitted; we must still return the exit code).
+                # NEVER re-raise out of this path: the `failed` event follows,
+                # and we must still return the exit code.
                 try:
                     safe_slug = claimed or claim_slug(
                         out_dir, make_slug(detection.source_id) or "extraction-failed",
-                        detection.source_id)
+                        detection.source_id, finished=False)
                     write_failure_stub(
                         out_dir,
                         slug=safe_slug,
@@ -172,16 +153,33 @@ class Factory:
                         exit_code=exit_code,
                         extractor_attempted=[provider_obj.kind],
                         error=str(e),
+                        finished=False,  # a failure never replaces a finished note
                     )
-                except Exception:
-                    pass
+                except Exception as no_stub:
+                    extra["warning"] = f"no failure note written: {no_stub}"
+                logger.stage(
+                    "failed",
+                    kind=provider_obj.kind,
+                    source_id=detection.source_id,
+                    error=str(e) if refused else f"unhandled: {e}",
+                    **extra,
+                )
                 return exit_code
 
         if result.status == "success":
+            if claimed is None:  # no predicted name: nothing looked for a note before the run
+                hit_md = None if force else cache_hit_exists(
+                    out_dir, result.metadata.slug, detection.source_id)
+                if hit_md is not None:
+                    return self._cache_hit(logger, provider_obj, detection, hit_md)
+                slug = claim_slug(out_dir, result.metadata.slug, detection.source_id, finished=force)
+                if not result.assets:  # else their addresses in the text hold the name
+                    result.metadata = replace(result.metadata, slug=slug)
             try:
-                md_path, json_path = write_success(out_dir, result.metadata.slug, result)
-            except SlugTakenError as e:
-                return self._refused_write(logger, provider_obj, detection, e)
+                md_path, json_path = write_success(
+                    out_dir, result.metadata.slug, result, finished=force)
+            except (SlugTakenError, OSError, UnicodeError) as e:
+                return self._refused_write(logger, provider_obj, detection, e, result.metadata.slug)
             logger.stage(
                 "success",
                 kind=provider_obj.kind,
@@ -193,9 +191,12 @@ class Factory:
             return EXIT_CODES["SUCCESS"]
 
         # status == "failed". The stub goes under this source's claimed name
-        # (where the cache check looks), never over another source's output.
+        # (where the cache check looks), never over another source's output or a
+        # finished note: then nothing is written, and the failure is still reported.
+        kept, stub_slug = {}, claimed or result.metadata.slug
         try:
-            stub_slug = claimed or claim_slug(out_dir, result.metadata.slug, detection.source_id)
+            stub_slug = claimed or claim_slug(
+                out_dir, result.metadata.slug, detection.source_id, finished=False)
             write_failure_stub(
                 out_dir,
                 slug=stub_slug,
@@ -206,27 +207,45 @@ class Factory:
                 exit_code=result.exit_code or EXIT_CODES["PROVIDER_PRIMARY_FAILED"],
                 extractor_attempted=[provider_obj.kind],
                 error=result.error or "unknown failure",
+                finished=False,
             )
-        except SlugTakenError as e:
-            return self._refused_write(logger, provider_obj, detection, e)
+        except (SlugTakenError, OSError, UnicodeError) as e:
+            kept = {"warning": f"no failure note written: {e}"}
         logger.stage(
             "failed",
             kind=provider_obj.kind,
             source_id=detection.source_id,
             slug=stub_slug,
             error=result.error,
+            **kept,
         )
         return result.exit_code or EXIT_CODES["PROVIDER_PRIMARY_FAILED"]
 
     @staticmethod
-    def _refused_write(logger, provider_obj, detection, err: SlugTakenError) -> int:
-        """The provider named an output another source holds: report it, write
-        nothing (the other source's files stay as they are)."""
+    def _cache_hit(logger, provider_obj, detection, hit_md: Path) -> int:
+        """`hit_md` is the ACTUAL matched file (already resolved), which may be a
+        disambiguated form `<slug>--<hash>.md` — not the bare slug. The .json
+        sibling is derived from it so the emitted paths point to files that
+        genuinely exist on disk (R7)."""
+        logger.stage(
+            "cache_hit",
+            kind=provider_obj.kind,
+            source_id=detection.source_id,
+            slug=hit_md.stem,
+            md_path=str(hit_md),
+            json_path=str(hit_md.with_suffix(".json").resolve()),
+        )
+        return EXIT_CODES["SUCCESS"]
+
+    @staticmethod
+    def _refused_write(logger, provider_obj, detection, err: Exception, slug: str) -> int:
+        """The provider named an output that another source or the user holds, or
+        the files can't be written: report it (what is there stays as it is)."""
         logger.stage(
             "failed",
             kind=provider_obj.kind,
             source_id=detection.source_id,
-            slug=err.slug,
+            slug=slug,
             error=str(err),
         )
         return EXIT_CODES["PROVIDER_PRIMARY_FAILED"]

@@ -167,12 +167,12 @@ def test_figures_disabled(tmp_path):
 
 def test_reextract_replaces_stale_figures(tmp_path):
     pdf = make_figure_pdf(tmp_path / "paper.pdf", n_figures=2)
-    _, md, _, _ = _run(tmp_path, pdf)
-    stale = md.parent / f"{md.stem}.figures" / "figure-99-p9.png"
-    stale.write_bytes(b"old")
-    code, md, payload, body = _run(tmp_path, pdf, force=True)
-    assert code == 0 and not stale.exists()
-    _check_written(md, payload, body, 2)
+    _, first, payload, _ = _run(tmp_path, pdf)
+    stale = first.parent / payload["extractor_detail"]["figures"][1]["file"]
+    assert stale.exists()
+    code, md, payload, body = _run(tmp_path, pdf, force=True, figures=FigureOptions(max_figures=1))
+    assert code == 0 and md == first and not stale.exists()
+    _check_written(md, payload, body, 1)
 
 
 def test_provider_result_carries_assets_for_library_callers(tmp_path):
