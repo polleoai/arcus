@@ -692,6 +692,10 @@ arcus --list-providers      # registered provider kinds
 arcus <input> --force       # re-extract even on cache hit
 ```
 
+`--force` keeps a note that you edited and gives the new one a second name. To
+replace such a note on purpose, first move or delete it together with its
+`.json` and its `.figures/` folder.
+
 ## What Arcus will NOT do for you
 
 - **No multi-source / crawl / recursion.** Loop at your layer; call once per source.
