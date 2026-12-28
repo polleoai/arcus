@@ -19,4 +19,5 @@ target-version = "py311"
 testpaths = ["packages/provider-runtime/tests"]
 markers = [
     "docling: test exercises the Docling backend (opts out of the docling-off fixture)",
+    "slow: takes minutes; runs only with ARCUS_SLOW_TESTS=1",
 ]

@@ -71,7 +71,7 @@ def assert_safe(md: str, *, fences_allowed: bool = False, local_ok: str = "") ->
     for m in REFDEF.finditer(md):
         assert re.match(r"https?://", m.group(1)), (m.group(1), md)
     assert not INLINE_QUERY.search(md), md
-    assert "::" not in md, md  # Dataview reads every "::" outside code blocks as a field (#25)
+    assert "::" not in md, md  # Dataview reads every "::" as a field (#25)
     for m in FENCE_LINE.finditer(md):
         assert fences_allowed, ("fence in escaped text", m.group(0), md)
         info = m.group(1).strip().split()[:1]
@@ -139,7 +139,7 @@ def test_sanitize_markdown_strips_executable_fence_info():
 
 def test_sanitize_markdown_templater_inside_a_fence_is_inert():
     out = mt.sanitize_markdown(BT * 3 + "erb\n<%= @user.name %>\n" + BT * 3)
-    assert "<%" not in out and "&lt;%= @user.name %>" in out, out
+    assert "<%" not in out and "<" + chr(0x200B) + "%= @user.name %>" in out, out
 
 
 def test_sanitize_markdown_turns_frontmatter_into_a_yaml_block():
@@ -331,5 +331,8 @@ def test_writer_title_heading_is_escaped(tmp_path):
     md_path, _ = writer.write_success(tmp_path, "w", res)
     md = md_path.read_text(encoding="utf-8")
     fm, body = md.split("\n---\n", 1)
-    assert yaml.safe_load(fm.lstrip("-\n"))["title"] == title  # metadata stays the plain title
+    # A table draws a property as Markdown (Dataview), so it is the title with
+    # invisible characters in its signs, and no other change.
+    shown = yaml.safe_load(fm.lstrip("-\n"))["title"]
+    assert shown.replace("\u200b", "") == title and "<img" not in shown and "[[" not in shown
     assert_safe(body)

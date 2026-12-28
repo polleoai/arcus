@@ -4,10 +4,12 @@ Dataview reads fields from the raw text of every paragraph, heading and list
 line, inline code included: "[key:: value]", "(key:: value)" and a line-leading
 "key:: value". Markdown escapes don't stop it ("\\[inl:: 2\\]" is still a
 field); only the "::" itself does. Every "::" in text becomes ":\\:" (renders
-"::"), the rule athena's note_safety uses, so both escapers agree byte for byte.
-Inline code can't hold a backslash escape, so its "::" gets a zero-width space;
-link targets get "%3A". Fenced code blocks are not read by Dataview and stay as
-they are. (The .txt / .md / pdf / docs / youtube / OCR / writer routes are in
+"::"). Inline code can't hold a backslash escape, so its "::" gets a zero-width
+space; link targets get "%3A". Fenced code blocks stay as they are.
+These are the earlier steps. By its source Dataview reads fields in code blocks too,
+and a second time from the drawn note, where ":\\:" is "::" again. So the last step
+(final_markdown) puts a zero-width space between any two colons, in code too: see
+test_no_field_begins_in_the_drawn_note in tests/security/test_final_markdown.py. (The .txt / .md / pdf / docs / youtube / OCR / writer routes are in
 tests/test_capture_injection.py.)
 """
 

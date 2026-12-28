@@ -49,7 +49,7 @@ function extractTitle(html) {
   closeRe.lastIndex = gt + 1;
   const c = closeRe.exec(html);
   if (!c) return '';
-  return escapeText(decodeEntities(html.slice(gt + 1, c.index)).replace(/\s+/g, ' ').trim());
+  return escapeText(decodeEntities(html.slice(gt + 1, c.index).replace(MARK_RE, '')).replace(/\s+/g, ' ').trim());
 }
 
 // Resolve a possibly-relative URL against the page's base URL. Falls back to
@@ -264,7 +264,6 @@ function pickContentRoot(html) {
 // Each video is held as a placeholder token until the end, like code.
 const VIDEO_OPEN = String.fromCharCode(0xE002);
 const VIDEO_CLOSE = String.fromCharCode(0xE003);
-const VIDEO_MARK_RE = new RegExp(`[${VIDEO_OPEN}${VIDEO_CLOSE}]`, 'g');
 const VIDEO_REF_RE = new RegExp(`${VIDEO_OPEN}(\\d+)${VIDEO_CLOSE}`, 'g');
 const VIDEO_TOKEN_TEST_RE = new RegExp(`${VIDEO_OPEN}\\d+${VIDEO_CLOSE}`);
 const MUX_ID_RE = /^[A-Za-z0-9]+$/;
@@ -618,9 +617,10 @@ function placeVideos(text, vids, data, list, audio = []) {
 }
 
 function htmlToMarkdown(html, baseUrl, videos = [], audio = []) {
-  // Embedded videos (#29): a page can't forge a placeholder; the page data is
+  // A page can't forge a placeholder: arcus's marks are taken out here, and
+  // decodeEntities never makes one. Embedded videos (#29): the page data is
   // read before anything (scripts included) is stripped.
-  html = html.replace(VIDEO_MARK_RE, '').replace(HEADING_MARK_RE, '').replace(LIST_MARK_RE, '');
+  html = html.replace(MARK_RE, '');
   const data = collectDataVideos(html);
   const vids = [];
 
@@ -734,23 +734,32 @@ function htmlToMarkdown(html, baseUrl, videos = [], audio = []) {
   text = neutralizeFences(text);
 
   // Text pieces were escaped one by one (#25): a ":" ending one and a ":"
-  // starting the next meet only now. Empty code goes first, so none sits
+  // starting the next meet only now (so do "<" and "%"). Empty code goes first, so none sits
   // between them; the code itself (still held aside) is not touched.
   text = text.replace(CODE_REF_RE, (m, k) => (code[Number(k)] ? m : ''));
-  text = text.replace(/:(?=:)/g, ':\\');
+  text = text.replace(/:(?=:)/g, ':\\').replace(LT_PERCENT_RE, '&lt;' + ZERO_WIDTH_SPACE);
+
+  // Two inline codes side by side: their backticks would run together, and a
+  // backtick in the second one end the first, the rest being read as text.
+  text = text.replace(ADJACENT_CODE_RE, (m, a, b) =>
+    (code[Number(a)] + code[Number(b)]).includes('\n') ? m : m + ZERO_WIDTH_SPACE);
 
   // Put the code back (see escapeMarkup).
   text = restoreCode(text, code, listCode);
 
   // Clean up whitespace
   text = text.replace(/\n{3,}/g, '\n\n');          // max 2 consecutive newlines
-  text = text.replace(/.+/g, (l) => trimEndOf(l, ' \t'));  // trailing whitespace per line
+  // Trailing whitespace per line. JavaScript ends a line at U+2028 / U+2029 too:
+  // the indentation of a list's code before one stays, or the code would end there.
+  text = text.replace(/.+/g, (l, at) => (/[\u2028\u2029]/.test(text[at + l.length] || '') && !l.trim()
+    ? l : trimEndOf(l, ' \t')));
   text = text.replace(/^[ \t]+/gm, (m) => m.replace(/\t/g, '  ')); // tabs to spaces
   text = text.trim();
 
   // Videos last (#29): each token becomes its finished lines, in document order.
   text = placeVideos(text, vids, data, videos, audio);
-  return text.replace(/\n{3,}/g, '\n\n').trim();
+  // "\n" is the only line end written.
+  return text.replace(/\n{3,}/g, '\n\n').trim().replace(/\r\n?/g, '\n');
 }
 
 // ── Linear time (#22) ───────────────────────────────────────────────────────
@@ -847,11 +856,20 @@ function balanceMarkup(html) {
 // must not produce a live tag, link, embed or wikilink that Obsidian renders
 // (and fetches) when the note is opened.
 
-// Placeholders for code held aside until the end; any in the page are dropped.
+// The characters arcus holds places with: U+E000-E001 code, E002-E003 videos,
+// E004 headings, E005-E006 lists (E007 was a mark until 0.13.3). None of them
+// comes in with a page, written as itself or as an entity: a placeholder is
+// replaced after the text around it was escaped, so a forged one could join
+// what the escaping took apart. Other private-use characters (icon fonts) stay.
+const MARK_RE = /[\uE000-\uE007]/g;
+const isMark = (cp) => cp >= 0xE000 && cp <= 0xE007;
+
+// Placeholders for code held aside until the end.
 const CODE_OPEN = String.fromCharCode(0xE000);
 const CODE_CLOSE = String.fromCharCode(0xE001);
 const CODE_MARK_RE = new RegExp(`[${CODE_OPEN}${CODE_CLOSE}]`, 'g');
 const CODE_REF_RE = new RegExp(`${CODE_OPEN}(\\d+)${CODE_CLOSE}`, 'g');
+const ADJACENT_CODE_RE = new RegExp(`${CODE_OPEN}(\\d+)${CODE_CLOSE}(?=${CODE_OPEN}(\\d+)${CODE_CLOSE})`, 'g');
 
 // ── Tables (#30) ────────────────────────────────────────────────────────────
 //
@@ -897,7 +915,6 @@ const INDENT_MARK = String.fromCharCode(0xE005);
 const INDENT_MARK_RE = new RegExp(INDENT_MARK, 'g');
 // Starts a child list's text inside its parent item: no blank line before it.
 const NEST_MARK = String.fromCharCode(0xE006);
-const LIST_MARK_RE = new RegExp('[' + INDENT_MARK + NEST_MARK + ']', 'g');
 const LIST_TAG_RE = /<(\/?)(ul|ol|li)(?![\w-])([^>]*)>/gi;
 const LIST_MAX_DEPTH = 10;
 const LIST_MAX_NUMBER = 999999999;   // CommonMark: at most nine digits
@@ -1169,6 +1186,7 @@ function escapeText(s) {
     .replace(ENTITY_START_RE, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/\[/g, '\\[').replace(/\]/g, '\\]')
+    .replace(LT_PERCENT_RE, '&lt;' + ZERO_WIDTH_SPACE)
     .replace(/:(?=:)/g, ':\\');  // no Dataview inline field "k:: v" (#25); as athena's note_safety
 }
 
@@ -1177,12 +1195,17 @@ function escapeAttr(s) {
     .replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }
 
-// An http(s) URL, made safe inside a markdown link target (no whitespace or
-// parentheses or angle brackets to end it early), or null for any other
-// scheme or a URL that stayed relative.
+// An http(s) URL, made safe inside a markdown link target, or null for any
+// other scheme or a URL that stayed relative. Percent-encoded: whitespace,
+// controls, parentheses and angle brackets (they end the target early), a
+// backtick (it would pair with one of the text after it, turning the code
+// there into text), a backslash that would escape what follows it, the
+// closing ")" included, and the first of two "[" (a wikilink, if the link
+// around it breaks). As markdown_url in _shared/markdown_text.py.
 function markdownUrl(u) {
   if (!u || !/^https?:\/\/[^\s/?#]/i.test(u)) return null;
-  return u.replace(/[\s()<>]/g, (c) => '%' + c.charCodeAt(0).toString(16).toUpperCase().padStart(2, '0'))
+  return u.replace(/[\s\x00-\x1f\x7f()<>`]|\\(?=[!-/:-@[-`{-~\s\x00-\x1f\x7f]|$)|\[(?=\[)/g,
+    (c) => '%' + c.charCodeAt(0).toString(16).toUpperCase().padStart(2, '0'))
     .replace(/(?<=:):/g, '%3A');  // no "::" field separator (#25)
 }
 
@@ -1262,8 +1285,11 @@ function readCodeText(html, i, tag) {
     }
   }
   // Templater runs "<% ... %>" anywhere in the raw file, code included, and
-  // ignores markdown: the one sequence code can't keep literally.
-  return [out.replace(CODE_MARK_RE, '').replace(/<%/g, '&lt;%'), i];
+  // ignores markdown: the one sequence code can't keep literally. A zero-width
+  // space splits it, as TEMPLATER in _shared/markdown_text.py.
+  // Line ends are "\n" from here on: a lone "\r" (written as &#13;, say) ends a
+  // line for whoever reads the note, but was no line end to the rules below.
+  return [out.replace(CODE_MARK_RE, '').replace(/\r\n?/g, '\n').replace(/<(?=%)/g, '<' + ZERO_WIDTH_SPACE), i];
 }
 
 // A line that would open a fenced block: optional container prefixes (quote
@@ -1280,6 +1306,9 @@ function neutralizeFences(text) {
 // plain code.
 const INLINE_QUERY_RE = /^\s*\$?=/;
 const ZERO_WIDTH_SPACE = String.fromCharCode(0x200B);
+// "<%" in text: "&lt;", and the zero-width space as well (see TEMPLATER in
+// _shared/markdown_text.py).
+const LT_PERCENT_RE = /&lt;(?=\\*%)/g;
 
 function longestBacktickRun(s) {
   let best = 0;
@@ -1453,12 +1482,15 @@ function decodeEntities(text) {
     if (name) return NAMED_ENTITIES[name.toLowerCase()];
     const cp = dec !== undefined ? parseInt(dec, 10) : parseInt(hex, 16);
     if (!(cp > 0 && cp <= 0x10ffff) || (cp >= 0xd800 && cp <= 0xdfff)) return String.fromCharCode(0xfffd);
+    if (isMark(cp)) return '';
+    if (cp === 13) return ' ';
     return String.fromCodePoint(cp);
   });
 }
 
 try {
-  const html = await getHtml();
+  // HTML reads a CR in its source as a line end; one written as a reference is a space.
+  const html = (await getHtml()).replace(/\r\n?/g, '\n');
   if (titleOnly) {
     stdout.write(extractTitle(html) + '\n');
   } else {

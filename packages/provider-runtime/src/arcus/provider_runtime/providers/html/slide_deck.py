@@ -35,7 +35,12 @@ import re
 import urllib.request
 
 from arcus.provider_runtime import url_guard
-from arcus.provider_runtime.providers._shared.markdown_text import break_field_seps, escape_md_text
+from arcus.provider_runtime.final_markdown import final_markdown
+from arcus.provider_runtime.providers._shared.markdown_text import (
+    address_text,
+    break_field_seps,
+    escape_md_text,
+)
 from dataclasses import dataclass
 from html.parser import HTMLParser
 
@@ -394,7 +399,7 @@ def _render_markdown(title: str, slides: list[str], url: str) -> str:
         parts.append(f"# {title}")
     meta = f"> Slide deck · {len(slides)} slides"
     if url:
-        meta += f" · {url}"
+        meta += f" · {address_text(url)}"  # the caller's, but it may come from anywhere
     parts.append(meta)
     for i, slide in enumerate(slides, 1):
         parts.append(f"## Slide {i}\n\n{slide}")
@@ -404,7 +409,7 @@ def _render_markdown(title: str, slides: list[str], url: str) -> str:
 def extract_slide_deck(html_text: str, url: str = "") -> str | None:
     """Return a markdown rendering of a reveal.js deck, or None if not a deck."""
     deck = parse_deck(html_text, url)
-    return deck.markdown if deck else None
+    return final_markdown(deck.markdown) if deck else None
 
 
 def fetch_html(url: str, timeout: int = 15) -> str | None:

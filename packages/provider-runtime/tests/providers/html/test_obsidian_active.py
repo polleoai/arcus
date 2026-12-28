@@ -90,7 +90,7 @@ def test_control_ordinary_code_stays_code():
 def test_templater_syntax_in_text_is_inert(body):
     md = _md(body)
     assert "<%" not in md, md  # Templater only runs "<% ... %>"
-    assert "&lt;%" in md, md
+    assert ("<" if "<pre>" in body or "<code>" in body else "&lt;") + chr(0x200B) + "%" in md, md
 
 
 @needs_node
@@ -101,7 +101,7 @@ def test_templater_syntax_in_code_is_inert(body):
     # Templater reads the raw file, code blocks included, and ignores markdown.
     md = _md(body)
     assert "<%" not in md, md
-    assert "&lt;%" in md, md
+    assert ("<" if "<pre>" in body or "<code>" in body else "&lt;") + chr(0x200B) + "%" in md, md
 
 
 # ── Python text routes ───────────────────────────────────────────────────────
@@ -121,7 +121,7 @@ def test_escape_md_text_is_inactive(text):
 @pytest.mark.parametrize("text", ["<% tp.system.prompt() %>", "<%* await tp.file.title %>"])
 def test_escape_md_text_makes_templater_inert(text):
     out = escape_md_text(text)
-    assert "<%" not in out and "&lt;%" in out, out
+    assert "<%" not in out and "&lt;" + chr(0x200B) + "%" in out, out
 
 
 def test_plain_text_fallback_is_inactive():

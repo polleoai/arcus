@@ -111,7 +111,7 @@ def require_nlm() -> str:
 def _json_out(what: str, stdout: str) -> dict[str, Any]:
     try:
         data = json.loads(stdout)
-    except ValueError:
+    except (ValueError, RecursionError):
         data = None
     if not isinstance(data, dict):
         raise NlmError(f"nlm {what} returned no JSON object (expected {NLM_REQUIREMENT}): "

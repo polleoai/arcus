@@ -38,7 +38,7 @@ def load_cached_limit(path: Path) -> int:
         limit = data.get("notebook_name_limit")
         if isinstance(limit, int) and limit > 0:
             return limit
-    except (FileNotFoundError, json.JSONDecodeError, KeyError):
+    except (OSError, ValueError, AttributeError, RecursionError):
         pass
     return FALLBACK_LIMIT
 

@@ -1,7 +1,9 @@
 """Shared type definitions for arcus provider-runtime."""
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, Literal
+
+from .final_markdown import final_markdown
 
 
 EXIT_CODES: dict[str, int] = {
@@ -27,9 +29,19 @@ class Segment:
     text: str
 
 
+def final_segments(segments: list[Segment]) -> list[Segment]:
+    """The segments with their text through the last step (final_markdown)."""
+    return [s if (text := final_markdown(s.text)) == s.text else replace(s, text=text)
+            for s in segments]
+
+
 @dataclass(frozen=True)
 class SourceMetadata:
-    """Provider-independent metadata about an extracted source."""
+    """Provider-independent metadata about an extracted source.
+
+    `title`, `author` and `description` are the source's plain text, not made
+    safe for Markdown or HTML: a consumer that writes them into a note or a page
+    escapes them itself."""
 
     source: str
     source_id: str
@@ -125,6 +137,15 @@ class ExtractionResult:
     feedback-arcus-pure-download-layer — one input URL/path, one result.
     No composite/multi-source/recursive shape; consumers iterate at their
     layer if they need to handle multiple sources.
+
+    `text` and each segment's text are finished Markdown: whatever is assigned
+    to them goes through `final_markdown` first, so nothing a source holds can
+    run in the note, embed a note or a file, or link to anything but http(s) or
+    a mail address. A formula stays its source.
+    (A caller who changes the list in place, `segments.append(...)` or
+    `segments[0] = ...`, goes round it; assign a new list.) `metadata` and
+    `extractor_detail` stay the source's plain text and are not safe Markdown or HTML: a consumer
+    that writes them into a note or a page escapes them itself.
     """
 
     status: Literal["success", "failed"]
@@ -139,3 +160,11 @@ class ExtractionResult:
     # Files written next to `<slug>.md` (figure PNGs). Not part of the JSON
     # payload; each is described in extractor_detail (e.g. "figures").
     assets: list[Asset] = field(default_factory=list)
+
+    def __setattr__(self, name: str, value: Any) -> None:
+        # Construction assigns the fields too, so no result has another way in.
+        if name == "text":
+            value = final_markdown(value)
+        elif name == "segments":
+            value = final_segments(value)
+        super().__setattr__(name, value)

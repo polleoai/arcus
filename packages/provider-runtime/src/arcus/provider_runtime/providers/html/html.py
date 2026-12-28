@@ -228,7 +228,7 @@ class HtmlProvider:
         context.emit_progress("extracting")
         segments = [Segment(start_ms=0, end_ms=0, text=s) for s in deck.slides]
         locators = [{"segment": i, "slide": i + 1} for i in range(len(deck.slides))]
-        title = deck.title or _derive_title(deck.markdown, slug)
+        title = unescape_md_text(deck.title) or _derive_title(deck.markdown, slug)      # plain text, as every title
         return ExtractionResult(
             status="success",
             kind="html",

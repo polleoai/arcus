@@ -275,7 +275,7 @@ def _from_disk(policy, origin, token) -> RobotsRules | None:
         if data["status"] == "allow":
             return RobotsRules(allow_all=True)
         return parse_robots(data["body"], token)
-    except (OSError, ValueError, KeyError, TypeError):
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError):
         return None
 
 

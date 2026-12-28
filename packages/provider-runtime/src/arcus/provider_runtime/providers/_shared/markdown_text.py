@@ -11,12 +11,41 @@ from __future__ import annotations
 import re
 
 _ENTITY_START = re.compile(r"&(?=#?[A-Za-z0-9]+;)")
-_UNESCAPE = re.compile(r"\\([\\\[\]`~:])|&(lt|gt|amp);")
+# Every visible ASCII sign but the colon and what can be gone when a note is drawn: a
+# prime (in a formula), a quote's ">", a backtick, an escape's backslash. See
+# final_markdown, which puts an invisible character into a gap: what stands between
+# the last such sign and a colon, a "%" (what follows one is a comment for a formula)
+# or the end of a line. A gap can be empty. It is read once, for the time that takes.
+STAYS = r"!-&(-9;-=?-\[\]-_a-~"
+GAP = re.compile(rf"(?<![^{STAYS}:])(?:[^{STAYS}:\n]*+\n[^{STAYS}:]*+|[^{STAYS}:]*+(?=[:%]))")
+_GAP_MARK = re.compile("(?<=['\u2019])\u200b")
+# Also what the last step (final_markdown) puts into such text: "\\$", "\\%" and an
+# invisible character before a "=" or a ":", between two colons or "$", between a
+# colon and a "%%", behind the backslash of a TeX command, and behind a backtick or "<".
+_UNESCAPE = re.compile(r"\\([\\\[\]`~:$%])|\u200b(?==|\\*:)|(?<=\$)\u200b(?=\\*\$)|(?<=\\)\u200b(?=[A-Za-z])|(?<=[`<])\u200b|&(?:(lt);\u200b|(lt|gt|amp);)")
 # A ":" that a second ":" follows: Dataview's inline field separator (#25).
 _FIELD_SEP = re.compile(r":(?=:)")
 # A line that would open a fenced block (see escape_md_text).
-_FENCE_LINE = re.compile(r"^((?:[ \t>]|[-*+][ \t]|\d{1,9}[.)][ \t])*)(`{3,}|~{3,})", re.M)
+_FENCE_LINE = re.compile(r"^((?:[ \t>]|[-*+][ \t]|\d++[.)][ \t])*)(`{3,}|~{3,})", re.M)
 _UNESCAPED = {"lt": "<", "gt": ">", "amp": "&"}
+
+ZERO_WIDTH_SPACE = chr(0x200B)
+# "<%" as arcus writes it: Templater runs "<% ... %>" anywhere in a note, code
+# and frontmatter included. In text its "<" is "&lt;" besides, so that a tool
+# that undoes one of the two (unescapes, or drops invisible characters) doesn't
+# bring it back.
+TEMPLATER = "<" + ZERO_WIDTH_SPACE + "%"
+# However the two signs are written, whatever invisible stands between them, and
+# with emphasis or a backtick there, which a rendered note doesn't show.
+_TEMPLATER_OPEN = re.compile(
+    "(<|&(?:lt|#0*60|#x0*3c);?)[\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufe00-\ufe0f\ufeff]*+"
+    r"(?=[\\*_~=`\[\]]*+(?:%|&(?:percnt|#0*37|#x0*25);?))", re.I)
+
+
+def break_templater(md: str) -> str:
+    """md with a zero-width space in every "<%", also one that only renders as
+    such ("&lt;%", "<&#37;", "\\<%"). Text that shows an entity stays ("&amp;lt;%")."""
+    return _TEMPLATER_OPEN.sub(r"\1" + ZERO_WIDTH_SPACE, md) if "%" in md or "&" in md else md
 
 
 def escape_md_text(s: str) -> str:
@@ -31,14 +60,15 @@ def escape_md_text(s: str) -> str:
     are joined later (parser data chunks, tweet items). A line that would
     still open a fence gets its run escaped as a second line of defence.
     Last, every "::" becomes ":\\:" (renders "::"): Dataview reads "[k:: v]",
-    "(k:: v)" and "k:: v" from the raw text, escapes or not (#25). The same
-    rule as athena's note_safety, so both escapers agree.
+    "(k:: v)" and "k:: v" from the raw text, escapes or not (#25). It reads the
+    drawn note too, where this is "::" again: the last step (final_markdown)
+    puts an invisible character there instead.
     """
     s = s.replace("\\", "\\\\").replace("`", "\\`").replace("~", "\\~")
     s = _ENTITY_START.sub("&amp;", s)
     s = s.replace("<", "&lt;").replace("[", "\\[").replace("]", "\\]")
     s = _FENCE_LINE.sub(r"\1\\\2", s)
-    return _FIELD_SEP.sub(r":\\", s)
+    return break_templater(_FIELD_SEP.sub(r":\\", s))
 
 
 def break_field_seps(md: str) -> str:
@@ -51,16 +81,40 @@ def break_field_seps(md: str) -> str:
 
 
 def unescape_md_text(s: str) -> str:
-    """Undo escape_md_text, for plain-text uses such as a metadata title."""
-    return _UNESCAPE.sub(lambda m: m.group(1) or _UNESCAPED[m.group(2)], s)
+    """Undo escape_md_text, for plain-text uses such as a metadata title, on text
+    that has been through the last step or not."""
+    def gap(m: re.Match) -> str:
+        behind_colon = m.string[m.start() - 1:m.start()] == ":" and m.group()[:1] == ZERO_WIDTH_SPACE
+        return _GAP_MARK.sub("", m.group()[behind_colon:])
+
+    return _UNESCAPE.sub(lambda m: m.group(1) or _UNESCAPED.get(m.group(2) or m.group(3), ""), GAP.sub(gap, s))
+
+
+# What an address may not keep, in a link target and as text: whitespace and
+# controls, "<", ">", a backtick, a backslash that would escape what follows it
+# (a link's ")" too), and the first of two "[". As markdownUrl in html2md.mjs.
+_URL_UNSAFE = (r"[\s\x00-\x1f\x7f<>`{}]"
+               r"|\\(?=[!-/:-@\[-`{{-~\s\x00-\x1f\x7f]|\Z)|\[(?=\[)")
+_TARGET_UNSAFE = re.compile(_URL_UNSAFE.format("()"))
+_ADDRESS_UNSAFE = re.compile(_URL_UNSAFE.format(""))
+
+
+def _encode_url(u: str, unsafe: re.Pattern[str]) -> str:
+    u = unsafe.sub(lambda m: "%%%02X" % ord(m.group(0)), u)
+    return re.sub(r"(?<=:):", "%3A", u)  # no "::" field separator (#25)
 
 
 def markdown_url(u: str | None) -> str | None:
     """An http(s) URL made safe inside a markdown link target, or None."""
     if not u or not re.match(r"https?://[^\s/?#]", u, re.I):
         return None
-    u = re.sub(r"[\s()<>]", lambda m: "%%%02X" % ord(m.group(0)), u)
-    return re.sub(r"(?<=:):", "%3A", u)  # no "::" field separator (#25)
+    return _encode_url(u, _TARGET_UNSAFE)
+
+
+def address_text(u: str) -> str:
+    """An address shown as text in a note: as given, except for characters
+    that would end it or become markup, which are percent-encoded."""
+    return _encode_url(u, _ADDRESS_UNSAFE)
 
 
 # ── whole documents (#24) ────────────────────────────────────────────────────
@@ -84,7 +138,8 @@ def to_markdown_text(text: str) -> str:
     return "\n".join(ln if _is_figure_token(ln) else escape_md_text(ln) for ln in text.split("\n"))
 
 
-_PANDOC_ESCAPE = re.compile(r"\\([!-/:-@\[-`{-~])")
+# pandoc doesn't escape in a formula: there a backslash is the source's own.
+_PANDOC_ESCAPE = re.compile(r"\\([!-/:-@\[-`{-~])|(\$\$(?:\\.|[^\\$])++\$\$|\$(?:\\.|[^\\$])++\$)", re.S)
 _HTML_BREAK = re.compile(r"<br\s*/?>", re.I)
 _DOCLING_ENTITY = re.compile(r"&(amp|lt|gt);")
 
@@ -98,7 +153,7 @@ def decode_tool_markdown(text: str, tool: str) -> str:
     OCR, captions, transcripts) emit plain text.
     """
     if tool == "pandoc":
-        return _PANDOC_ESCAPE.sub(r"\1", text)
+        return _PANDOC_ESCAPE.sub(lambda m: m.group(1) or m.group(2), text)
     if tool == "docling":
         text = text.replace("\\_", "_")
         return _DOCLING_ENTITY.sub(lambda m: _UNESCAPED[m.group(1)], text)
@@ -114,10 +169,12 @@ def tool_output_to_markdown(text: str, tool: str) -> str:
 
 # ── markdown sources (#24, policy 3 and 4) ───────────────────────────────────
 
-ZERO_WIDTH_SPACE = chr(0x200B)
 # Fence info strings kept on a code block from a captured .md: plain languages
 # only. Anything else (dataview, dataviewjs, js-engine, query, tasks, button,
 # run-js, ...) may be code an Obsidian plugin runs, so the block keeps no info.
+# Never add "hypermd" or "text/x-hypermd", Obsidian's own editor mode: inline code
+# in such a block is live in Live Preview. Nor "pug" or "gfm", which can hold one.
+# Nor "mermaid": "#60;" is a "<" in its labels. Nor "query" or "tasks", which run.
 SAFE_FENCE_LANGS = frozenset("""
 bash c c# c++ clojure cmake console cpp cs csharp css csv dart diff dockerfile elixir erb erlang
 go graphql groovy haskell hcl html ini java javascript js json json5 jsonc jsx julia kotlin latex
@@ -142,7 +199,7 @@ _INLINE_QUERY = re.compile(_UNESC + r"((?:\\`|(?<!`))`++)(?=[\s" + chr(0xFEFF) +
 # fence by CommonMark (a backtick fence's info string can't hold a backtick),
 # but an inline code span. Lines that could open a fence are _FENCE_LINE.
 _LINE_LEADING_SPAN = re.compile(
-    r"^((?:[ \t>]|[-*+][ \t]|\d{1,9}[.)][ \t])*)(`{3,}(?=[^\n]*`))", re.M)
+    r"^((?:[ \t>]|[-*+][ \t]|\d++[.)][ \t])*)(`{3,}(?=[^\n]*`))", re.M)
 # A backtick run (with the backslashes before it) or a blank line, which ends
 # a paragraph and so any code span (#26).
 # The lookbehind starts a match only at the first backslash of a run: without
@@ -216,8 +273,9 @@ def _sanitize_text(text: str) -> str:
     text = _LINK_TARGET.sub(r"\1\\]", text)
     text = _REF_DEF.sub(r"\1\\]", text)
     # No Dataview inline field (#25): Dataview reads "::" in every paragraph,
-    # heading and list line, inline code included; only fenced code blocks
-    # are skipped. ":\\:" renders as "::" (in a link target, as ":").
+    # heading and list line, inline code included, and by its source in fenced
+    # code blocks too: the last step sees to those, and to what this one leaves
+    # in the drawn note (final_markdown). ":\\:" renders as "::" (in a link target, as ":").
     return _FIELD_SEP.sub(r":\\", text)
 
 
@@ -235,7 +293,7 @@ def _sanitize_prose(text: str) -> str:
     # with no fence for any parser; a backslash would show the span as text (#28).
     text = _LINE_LEADING_SPAN.sub(lambda m: m.group(1) + ZERO_WIDTH_SPACE + m.group(2), text)
     text = _FENCE_LINE.sub(r"\1\\\2", text)
-    return _sanitize_inline(text)
+    return break_templater(_sanitize_inline(text))
 
 
 def _frontmatter_to_block(md: str) -> str:
@@ -255,7 +313,7 @@ def sanitize_markdown(md: str) -> str:
 
     A fenced block is kept verbatim only when it opens and closes at column 0,
     where no container can end it early; its info string is kept only for a
-    plain language, and "<%" in it becomes "&lt;%" (Templater reads raw text).
+    plain language, and "<%" in it gets a zero-width space (TEMPLATER).
     Everything else is prose (_sanitize_prose). Indented code is prose too,
     and so is inline code for "<": a "<" in it shows as "&lt;", the accepted
     cost of not guessing code spans the way a renderer might not. In inline
@@ -284,7 +342,7 @@ def sanitize_markdown(md: str) -> str:
             close = re.compile(r"^ {0,3}" + re.escape(run[0]) + "{" + str(len(run)) + r",}[ \t]*$")
             i += 1
             while i < n and not close.match(lines[i]):
-                out.append(lines[i].replace("<%", "&lt;%"))
+                out.append(lines[i].replace("<%", TEMPLATER))
                 i += 1
             if i < n:
                 out.append(lines[i])

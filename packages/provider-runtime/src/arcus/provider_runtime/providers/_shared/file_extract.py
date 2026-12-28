@@ -946,11 +946,11 @@ def _html_to_markdown(html, budget_s):
     if budget_s <= 1 or not shutil.which('node') or not os.path.isfile(_HTML2MD):
         return None
     try:
-        r = subprocess.run(['node', _HTML2MD], input=html, capture_output=True,
-                           text=True, timeout=budget_s)
+        r = subprocess.run(['node', _HTML2MD], input=html.encode('utf-8', 'replace'),
+                           capture_output=True, timeout=budget_s)
     except (OSError, subprocess.SubprocessError):
         return None
-    return r.stdout.strip() if r.returncode == 0 else None
+    return r.stdout.decode('utf-8', 'replace').strip() if r.returncode == 0 else None
 
 
 def _extract_epub(filepath):

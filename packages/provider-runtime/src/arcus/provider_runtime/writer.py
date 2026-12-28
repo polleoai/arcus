@@ -12,9 +12,10 @@ from typing import Any
 
 import yaml
 
+from .final_markdown import final_markdown, inert_value
 from .log import now_iso
 from .providers._shared.markdown_text import escape_md_text
-from .types import ExtractionResult
+from .types import ExtractionResult, final_segments
 
 
 _STATUS_LINE = re.compile(r"^status:\s*success\s*$", re.MULTILINE)
@@ -36,9 +37,15 @@ class SlugTakenError(Exception):
 _UNKNOWN = object()
 
 
+# A JSON or a note in the output folder may be anyone's: broken, no object, or so
+# deeply nested ("[[[[...") that reading it ends with a RecursionError.
+_UNREADABLE = (OSError, ValueError, AttributeError, RecursionError)
+
+
 def _slug_owner(out_dir: Path, slug: str):
-    """The source_id whose output occupies `<slug>`: None when the stem is
-    free (no .md and no .json), _UNKNOWN when files exist but name no source."""
+    """The source_id (as a note has it, _note_value) whose output occupies
+    `<slug>`: None when the stem is free (no .md and no .json), _UNKNOWN when
+    files exist but name no source."""
     md, js = out_dir / f"{slug}.md", out_dir / f"{slug}.json"
     if md.is_file():
         try:
@@ -46,23 +53,38 @@ def _slug_owner(out_dir: Path, slug: str):
         except (OSError, UnicodeDecodeError):
             sid = None
         if sid is not None:
-            return str(sid)
+            return _note_value(str(sid))
     if js.is_file():
         try:
             data = json.loads(js.read_text(encoding="utf-8"))
             sid = data.get("source_id") or (data.get("metadata") or {}).get("source_id")
-        except (OSError, ValueError, AttributeError):
+        except _UNREADABLE:
             sid = None
         if sid is not None:
-            return str(sid)
+            return _note_value(str(sid))
     if md.exists() or js.exists():
         return _UNKNOWN
     return None
 
 
+def _is_from(owner: Any, js: Path, source_id: str) -> bool:
+    """Is the output whose note names `owner` (a _note_value) this source's? Two
+    sources can have one value there ("a<%" and "a<", an invisible character,
+    "%"), so the true source_id in the JSON beside the note decides, if that
+    JSON is this note's."""
+    if owner != _note_value(source_id):
+        return False
+    try:
+        data = json.loads(js.read_text(encoding="utf-8"))
+        true = data.get("source_id") or (data.get("metadata") or {}).get("source_id")
+    except _UNREADABLE:
+        true = None
+    return true is None or true == source_id or _note_value(true) != owner
+
+
 def _check_owner(out_dir: Path, slug: str, source_id: str) -> None:
     owner = _slug_owner(out_dir, slug)
-    if owner is not None and owner != source_id:
+    if owner is not None and not _is_from(owner, out_dir / f"{slug}.json", source_id):
         raise SlugTakenError(slug, None if owner is _UNKNOWN else owner, source_id)
 
 
@@ -84,7 +106,7 @@ def claim_slug(out_dir: Path, slug: str, source_id: str) -> str:
     # A name this source already holds wins over a free one, so a source never
     # ends up with two outputs (e.g. after the bare name's owner was deleted).
     for stem in candidates:
-        if owners[stem] == source_id:
+        if _is_from(owners[stem], out_dir / f"{stem}.json", source_id):
             return stem
     for stem in candidates:
         if owners[stem] is None:
@@ -92,10 +114,25 @@ def claim_slug(out_dir: Path, slug: str, source_id: str) -> str:
     raise SlugTakenError(candidates[-1], None, source_id)
 
 
+def _note_value(value: Any) -> Any:
+    """A value for the frontmatter, inert (inert_value): Templater runs "<% ... %>"
+    anywhere in a note, and Dataview draws a property as Markdown. An escape in
+    the YAML would be gone as soon as some tool rewrites the properties, so the
+    value itself gets the zero-width spaces. The JSON keeps the true value, which
+    says whose note it is (_is_from)."""
+    if isinstance(value, str):
+        return inert_value(value)
+    if isinstance(value, dict):
+        return {_note_value(k): _note_value(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_note_value(v) for v in value]
+    return value
+
+
 def _dump_yaml_frontmatter(data: dict[str, Any]) -> str:
     """Render a dict as YAML frontmatter, ordering keys per dict insertion."""
     body = yaml.safe_dump(
-        data,
+        _note_value(data),
         default_flow_style=False,
         allow_unicode=True,
         sort_keys=False,
@@ -165,7 +202,9 @@ def write_success(out_dir: Path, slug: str, result: ExtractionResult) -> tuple[P
     else:
         # The title is untrusted metadata (#24): escaped as markdown text.
         body = f"\n# {escape_md_text(m.title)}\n\n{stripped}\n"
-    md = _dump_yaml_frontmatter(fm) + body
+    # The last step again: a segment or text changed in place since the result was
+    # made has not been through it. On a text that has, it changes nothing.
+    md = _dump_yaml_frontmatter(fm) + final_markdown(body)
     md_path = out_dir / f"{slug}.md"
     md_path.write_text(md, encoding="utf-8")
 
@@ -174,8 +213,8 @@ def write_success(out_dir: Path, slug: str, result: ExtractionResult) -> tuple[P
         "kind": result.kind,
         "extractor_detail": result.extractor_detail,
         "metadata": asdict(m),
-        "text": result.text,
-        "segments": [asdict(s) for s in result.segments],
+        "text": final_markdown(result.text),
+        "segments": [asdict(s) for s in final_segments(result.segments)],
         "extracted_at": result.extracted_at,
     }
     json_path = out_dir / f"{slug}.json"
@@ -219,9 +258,13 @@ def write_failure_stub(
     fm["error"] = error
     fm["attempted_at"] = now_iso()
 
+    # This text doesn't go through the last step, which would break the command. So the address
+    # is shown only when it is plain text in inline code, with nothing before the code to end it.
+    plain = source.isprintable() and not re.search(r"[`<]|\[\[|::", source)
     body = (
-        f"\n(no body — extraction failed; rework with "
-        f"`arcus --force {source}`)\n"
+        "\n(no body — extraction failed; rework with "
+        + (f"`arcus --force {source}`)\n" if plain
+           else "`arcus --force` and the `source` in the .json beside this note)\n")
     )
     md = _dump_yaml_frontmatter(fm) + body
     (out_dir / f"{slug}.md").write_text(md, encoding="utf-8")
@@ -249,7 +292,7 @@ def cache_hit_exists(out_dir: Path, slug: str, source_id: str) -> Path | None:
     Checks both the bare form `<slug>.md` and any disambiguated forms
     `<slug>--*.md` produced by the writer's collision handler. For each
     candidate, the file's YAML frontmatter `source_id` MUST equal the
-    caller's `source_id` — this prevents two different sources whose titles
+    caller's `source_id` (_is_from) — this prevents two different sources whose titles
     slug-collide from falsely cache-hitting each other.
 
     Returns the resolved `Path` of the actual matched `.md` file (which may be
@@ -266,7 +309,7 @@ def cache_hit_exists(out_dir: Path, slug: str, source_id: str) -> Path | None:
         if not _STATUS_LINE.search(text):
             continue
         fm = _read_frontmatter(text)
-        if fm.get("source_id") == source_id:
+        if _is_from(_note_value(fm.get("source_id")), path.with_suffix(".json"), source_id):
             return path.resolve()
     return None
 
@@ -281,6 +324,6 @@ def _read_frontmatter(md_text: str) -> dict[str, Any]:
     block = md_text[4:end]
     try:
         loaded = yaml.safe_load(block)
-    except yaml.YAMLError:
+    except (yaml.YAMLError, ValueError, RecursionError):       # ValueError: a date like 2026-13-45
         return {}
     return loaded if isinstance(loaded, dict) else {}

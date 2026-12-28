@@ -82,7 +82,7 @@ def test_extract_local_success(tmp_path):
         res = ImageProvider().extract(ImageProvider().matches(str(img)), _ctx(tmp_path))
     assert res.status == "success"
     assert res.kind == "image"
-    assert "Total: $42" in res.text
+    assert "Total: \\$42" in res.text        # no "$" of a source begins a formula
     assert res.metadata.title == "Invoice"          # first heading/line → title
     assert res.extractor_detail["extractor"] == "rapidocr"
     assert res.extractor_detail["structured"] is False

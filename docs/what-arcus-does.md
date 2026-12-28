@@ -109,7 +109,10 @@ no work is lost and the caller always has something to inspect.
   so it can't become a tag, link, embed, wikilink, code block, Dataview query
   or field, or Templater command in the note. Links and images keep only
   `http`/`https` targets. A `.md` source keeps its Markdown structure,
-  sanitised the same way.
+  sanitised the same way. The last step runs on the finished text, so nothing
+  removed or joined on the way can bring any of it back. `metadata` and
+  `extractor_detail` are the source's plain text, not safe Markdown or HTML:
+  escape them yourself before you write them into a note or a page.
 - **No domain awareness.** Vault layout, topics, dedup, cross-referencing, and
   synthesis belong to the *consumer* (e.g. Athena), never to Arcus. This
   boundary is enforced by a negation test in Arcus's own suite.

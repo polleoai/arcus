@@ -19,6 +19,7 @@ import sys
 import urllib.request
 
 from arcus.provider_runtime import fetch_policy, fetch_rules, url_guard
+from arcus.provider_runtime.final_markdown import final_markdown
 from arcus.provider_runtime.providers._shared.html_table import table_blocks
 from arcus.provider_runtime.providers._shared.markdown_text import break_field_seps, escape_md_text, markdown_url
 
@@ -37,6 +38,18 @@ class PageText(str):
         return obj
 
 
+def _final(result):
+    """The last step on what this module's callers get (final_markdown): a
+    page's text, with its videos' and audio's lines, or None."""
+    if not isinstance(result, str):
+        return result
+    if not isinstance(result, PageText):
+        return final_markdown(result)
+    return PageText(final_markdown(result), *(
+        [{**m, 'md': final_markdown(m['md'])} if isinstance(m.get('md'), str) else m for m in media]
+        for media in (result.videos, result.audio)))
+
+
 def _html2md(html, base_url):
     """html2md on rendered HTML (never fetches): (markdown, videos, audio), or None."""
     import os, subprocess, json
@@ -46,15 +59,18 @@ def _html2md(html, base_url):
         return None
     try:
         result = subprocess.run(
-            ['node', html2md, '--base-url', base_url, '--videos'], input=html,
-            capture_output=True, text=True, timeout=30,
+            ['node', html2md, '--base-url', base_url, '--videos'],
+            input=html.encode('utf-8', 'replace'), capture_output=True, timeout=30,
         )
     except (subprocess.TimeoutExpired, OSError):
         return None
     if result.returncode != 0:
         return None
+    # Bytes, decoded here: text mode would turn a "\r" into a line end after
+    # html2md has placed its code by the line ends it saw.
+    out, err = (b.decode('utf-8', 'replace') for b in (result.stdout, result.stderr))
     media = {'ARCUS_VIDEOS': [], 'ARCUS_AUDIO': []}
-    for line in result.stderr.splitlines():
+    for line in err.split('\n'):
         name, _, rest = line.partition(' ')
         if name in media:
             try:
@@ -62,7 +78,7 @@ def _html2md(html, base_url):
             except ValueError:
                 got = []
             media[name] = [v for v in got if isinstance(v, dict) and isinstance(v.get('md'), str)]
-    return result.stdout, media['ARCUS_VIDEOS'], media['ARCUS_AUDIO']
+    return out, media['ARCUS_VIDEOS'], media['ARCUS_AUDIO']
 
 
 def _norm(s):
@@ -545,13 +561,22 @@ _CHROME_LINES = frozenset({
 # "Code" heading, a list item "Continue". (Phrases like "Was this page
 # helpful?" or a gist's tagline are never article text and are always dropped.)
 # Each heading, paragraph, list item or FAQ entry whose whole text is such a
-# label gets _KEEP_MARK at its end, unless it is hidden (outside a <details>),
+# label gets a mark at its end, unless it is hidden (outside a <details>),
 # nothing but a link (pagination), part of a control (a button, menu, toolbar,
 # tab list, search box, form, dialog or navigation), or beside buttons in a
 # small widget. _strip_spa_chrome keeps the lines carrying the mark, then
-# removes the mark.
+# removes the mark. The mark is new for each page (_keep_mark), so that no page's
+# source can hold it: taking it out would join the text on both sides of it. (A
+# script of the page can read it once it is there; the last step comes after.)
 _CONTENT_LABELS = sorted(label for label in _CHROME_LINES if re.fullmatch(r'[A-Za-z]+', label))
-_KEEP_MARK = '\ue007'
+
+
+def _keep_mark():
+    """Three random private-use characters of plane 15: html2md keeps them,
+    and they count as no letter or digit."""
+    return ''.join(chr(0xF0000 + secrets.randbelow(0xFFFE)) for _ in range(3))
+
+
 _KEEP_CONTENT_LABELS_JS = """([labels, mark]) => {
   const L = new Set(labels);
   const CONTENT = 'p, li, h1, h2, h3, h4, h5, h6, dt, dd, summary, figcaption, blockquote';
@@ -581,7 +606,11 @@ _KEEP_CONTENT_LABELS_JS = """([labels, mark]) => {
 }"""
 
 
-def _strip_spa_chrome(text):
+# A heading's anchor on Mintlify sites: zero-width spaces right behind the "#"s.
+_HEADING_ANCHOR = re.compile(r'^((?:[ \t>]|[-*+][ \t]|\d{1,9}[.)][ \t])*#{2,6} )\u200b+')
+
+
+def _strip_spa_chrome(text, keep_mark=None):
     """Strip SPA navigation chrome that html2md captures along with body
     content. Common across docs sites (Mintlify, Docusaurus, GitBook,
     Nextra, Vercel) — they all render a header/sidebar/search-bar shell
@@ -596,6 +625,9 @@ def _strip_spa_chrome(text):
       * "On this page" TOC header (before TOC bullets)
       * Bare hash-anchor invisible header markers like `## ​Title`
         (Mintlify uses zero-width-space prefix on auto-anchored headings)
+
+    `keep_mark` is what _KEEP_CONTENT_LABELS_JS put behind the page's own text
+    that reads like chrome: such a line stays, the mark goes.
 
     Doesn't truncate — strips line-by-line, preserving everything that
     isn't recognized chrome.
@@ -671,8 +703,8 @@ def _strip_spa_chrome(text):
             # of it is chrome, and its indentation is meaning (#31).
             out.append(line)
             continue
-        if _KEEP_MARK in line:
-            out.append(line.replace(_KEEP_MARK, ''))  # the page's own text (#34)
+        if keep_mark and keep_mark in line:
+            out.append(line.replace(keep_mark, ''))  # the page's own text (#34)
             continue
         s = line.strip()
         # Also detect chrome lines with leading markdown markers
@@ -686,10 +718,9 @@ def _strip_spa_chrome(text):
         # containing the auth-redirect suffix.
         if GIST_AUTH_SUFFIX.search(line): continue
         # Mintlify's zero-width-space-prefixed anchored headings — strip
-        # the ZWSP so the heading reads cleanly.
-        if '## ​' in line: line = line.replace('​', '')
-        if '### ​' in line: line = line.replace('​', '')
-        if '#### ​' in line: line = line.replace('​', '')
+        # the ZWSP so the heading reads cleanly. Only that one: others are the
+        # page's, or split a "::" or an inline query in code (html2md).
+        line = _HEADING_ANCHOR.sub(r'\1', line)
         out.append(line)
     out2 = []
     # Leading indentation in prose that just happened to be indented in the
@@ -733,7 +764,7 @@ def _strip_spa_chrome(text):
             cols = []
         out2.append(line)
     text = _outside_code('\n'.join(out2), lambda t: re.sub(r'\n{3,}', '\n\n', t))
-    return text.replace(_KEEP_MARK, '')
+    return text.replace(keep_mark, '') if keep_mark else text
 
 
 def _truncate_at_x_chrome(text):
@@ -937,7 +968,8 @@ def _resolve_tco_links(text):
 
 
 def fetch_x_tweet(url):
-    return _run_guarded(_fetch_x_tweet, url)
+    post = _run_guarded(_fetch_x_tweet, url)
+    return {**post, 'text': _final(post['text'])}
 
 
 # X.com page chrome that follows the post in the body-fallback text (the
@@ -1507,8 +1539,9 @@ def _render_via_html2md(page, url, deep=False):
                 pass
         else:
             page.wait_for_timeout(3500)
+        mark = _keep_mark()
         try:
-            page.evaluate(_KEEP_CONTENT_LABELS_JS, [_CONTENT_LABELS, _KEEP_MARK])
+            page.evaluate(_KEEP_CONTENT_LABELS_JS, [_CONTENT_LABELS, mark])
         except Exception:
             pass  # labels in the article may then be dropped as chrome, as before
         html = page.evaluate(_RENDERED_HTML_JS)
@@ -1523,11 +1556,11 @@ def _render_via_html2md(page, url, deep=False):
     converted = _html2md(html, base_url)
     if converted is None or len(converted[0].strip()) <= 200:
         return None
-    md = _strip_spa_chrome(_resolve_relative_urls_in_markdown(converted[0], base_url))
+    md = _strip_spa_chrome(_resolve_relative_urls_in_markdown(converted[0], base_url), mark)
     for m in converted[1] + converted[2]:
         for k, v in m.items():
             if isinstance(v, str):
-                m[k] = v.replace(_KEEP_MARK, '')
+                m[k] = v.replace(mark, '')
     # The videos (#29) and audio (#32) whose lines made it into the body.
     return PageText(md, [v for v in converted[1] if v['md'] in md],
                     [a for a in converted[2] if a['md'] in md])
@@ -1595,8 +1628,8 @@ def fetch_page(url, deep=False):
     if fetch_rules.text_only():
         if deep:
             fetch_rules.refuse_in_text_only(url, "deep capture (the browser)")
-        return _fetch_page_text_only(url)
-    return _run_guarded(_fetch_page, url, deep)
+        return _final(_fetch_page_text_only(url))
+    return _final(_run_guarded(_fetch_page, url, deep))
 
 
 # Text-only mode (#39): the static HTML, read once over guarded urllib.
