@@ -6,12 +6,12 @@ semver (no leading `v`) to match the release-tag convention.
 
 ## [Unreleased]
 
-## [0.13.4] — 2026-12-29
+## [0.13.4] — 2026-12-30
 
 A security release. Text from a captured page or file could still become live
 content in a note. **The output changes:** captured text, code blocks and
 properties included, can now hold an invisible character (U+200B), and formulas
-are shown as their source.
+in the text are shown as their source, with few exceptions.
 
 ### Security
 - **A web page could put live content into its note:** an HTML tag, an embed of
@@ -51,8 +51,10 @@ are shown as their source.
 - **Code blocks can hold an invisible character (U+200B).** `#include <stdlib.h>`
   or `List<String>` copied from a note doesn't compile until it is removed. On
   400 real documentation pages this touched 13% of the code blocks.
-- **Formulas and diagrams are not drawn.** `$x^2$` shows as it is written, and a
-  `mermaid` block is plain code. Formulas are to be drawn again in 0.13.5.
+- **Formulas and diagrams in the text are not drawn.** `$x^2$` shows as it is
+  written, and a `mermaid` block is plain code. A formula is still drawn when a
+  table shows a property that holds one, and in a few rare layouts. Formulas are
+  to be drawn again in 0.13.5.
 - In a link's address in the text, `$` is written `%24`, and more characters are
   percent-encoded. The address leads to the same page.
 - Near a line like `[name]: address`, some `=` and `]` in addresses are

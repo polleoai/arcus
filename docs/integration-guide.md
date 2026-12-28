@@ -127,12 +127,13 @@ images   = payload.get("extractor_detail", {}).get("images", [])
   `<`. On 1,000 `.md` files it touched 646 of 4,493 (14%). The JSON's `text` and
   `segments` have the same characters. Don't strip them from anything that goes
   into a note.
-- **Formulas are not drawn, they show as their source.** Every `$` in text gets a
-  backslash (`\$x^2\$`), so Obsidian shows `$x^2$` as it is written. A formula from
-  a page can do more than show maths. As a second safeguard, TeX commands and double
-  colons between two `$` hold the invisible character too, in code as well. Drawing
-  is to come back in a later version. In a link's address `$` is written `%24`, the same
-  address in another spelling. In an address that stands in the text by itself a
+- **Formulas in the text show as their source, with few exceptions.** Every `$` in
+  text gets a backslash (`\$x^2\$`), so Obsidian shows `$x^2$` as it is written. A
+  formula is still drawn when a table shows a property that holds one, and in a few
+  rare layouts. A formula from a page can do more than show maths. As a second
+  safeguard, TeX commands and double colons between two `$` hold the invisible
+  character too, in code as well. Drawing is to come back in a later version. In a
+  link's address `$` is written `%24`, the same address in another spelling. In an address that stands in the text by itself a
   `$` behind a bracket, a quote, a `*` or a `|` gets the backslash instead, since the
   address may have ended there.
 - **Three kinds of Dataview query of your own are not protected by 0.13.4. Change
@@ -147,6 +148,14 @@ images   = payload.get("extractor_detail", {}).get("images", [])
   | puts the text of list items or tasks on one line | `LIST join(file.lists.text, ", ")`, `dv.markdownTaskList(…)` | `LIST file.lists.text` or `TASK`, which show each item by itself |
   | puts backticks around a value | ``LIST "`" + title + "`"`` | `LIST title` |
 
+- **What was tried in the running Obsidian** (1.16.2 on Linux, with Dataview 0.5.70
+  and Templater 2.27.0): 75 notes made with this last step from hostile pages, files
+  and texts. 66 were opened in the reading view: nothing in them acted, the formulas
+  that were still drawn included. 34 were opened in Live Preview: in 20 nothing
+  acted, and 14, most of them with formulas, could not be measured there. 9 of those
+  14 were opened only there, so they have no result. Of the queries in the table
+  above only `TABLE title, author` was run. What the table says of the others comes
+  from Dataview's code and from tests with the parsers.
 - **Diagrams are not drawn either.** A ```` ```mermaid ```` block is plain code.
 - **Python in a code block mostly stays as it is.** `if x[0]:`, `for a in b[1]:`
   and `x = 1` do. A `]:` gets the character when no name, `)` or `]` stands
