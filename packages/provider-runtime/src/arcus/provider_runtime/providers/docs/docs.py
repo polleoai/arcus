@@ -209,7 +209,7 @@ class DocsProvider:
         tier = result.get("tier", "")
         units = result.get("units", []) or []
         unit_key = result.get("unit_key")
-        # The document's text is untrusted (#24): the tier's output is decoded
+        # The document's text is untrusted: the tier's output is decoded
         # once and escaped, for the body and for each unit.
         text = _mt.tool_output_to_markdown(text, tier)
         segments = [Segment(start_ms=0, end_ms=0, text=_mt.tool_output_to_markdown(u["text"], tier))

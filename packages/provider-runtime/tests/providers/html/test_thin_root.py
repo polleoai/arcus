@@ -1,4 +1,4 @@
-"""#10: content-root choice must not keep a small teaser and drop the article body.
+"""Content-root choice must not keep a small teaser and drop the article body.
 
 Adobe AEM "insights" pages put a dense hero/teaser in the page's only <article>
 and the real body in sibling containers after it; blog index pages put one

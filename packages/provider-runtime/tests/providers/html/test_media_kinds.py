@@ -1,8 +1,8 @@
-"""#32: the media embeds #29 did not cover are kept too.
+"""Media embeds beyond the first set of video sites are kept too.
 
 Video iframes from Wistia, Dailymotion, Twitch and TikTok become their
 canonical URL at their place in the body and in extractor_detail["videos"]
-(kind "embed"), as YouTube/Vimeo/Loom do (#29). Audio (an <audio> element, or
+(kind "embed"), as YouTube/Vimeo/Loom do. Audio (an <audio> element, or
 a Spotify / Apple Podcasts / SoundCloud player) becomes, at its place,
 
     [Audio: <title>](<url>)

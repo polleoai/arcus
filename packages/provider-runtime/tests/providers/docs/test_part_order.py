@@ -1,4 +1,4 @@
-"""#3: sheet names and slide numbers follow the workbook's / deck's declared
+"""Sheet names and slide numbers follow the workbook's / deck's declared
 order through its relationships, not the part file names.
 
 A workbook lists its sheets in xl/workbook.xml, each pointing (r:id) through

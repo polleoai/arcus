@@ -1,4 +1,4 @@
-"""#26: a block after a list or a quote starts its own paragraph.
+"""A block after a list or a quote starts its own paragraph.
 
 Without a blank line, a paragraph right after a list item or a quote line is
 a lazy continuation line: it joins the item or the quote.
@@ -30,7 +30,7 @@ def _md(body: str) -> str:
 @needs_node
 @pytest.mark.parametrize("body, want", [
     ("<ul><li>a</li></ul><p>after</p>", "- a\n\nafter"),
-    ("<ol><li>a</li></ol><p>after</p>", "1. a\n\nafter"),  # numbered (#31)
+    ("<ol><li>a</li></ol><p>after</p>", "1. a\n\nafter"),  # numbered
     ("<ul><li>a</li></ul><div>after</div>", "- a\n\nafter"),
     ("<ul><li>a</li></ul>after", "- a\n\nafter"),
     ("<p>x</p><ul><li>a</li><li>b</li></ul><p>y</p>", "x\n\n- a\n- b\n\ny"),

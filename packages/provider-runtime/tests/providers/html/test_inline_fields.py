@@ -1,4 +1,4 @@
-"""#25: no Dataview inline field can come from captured text.
+"""No Dataview inline field can come from captured text.
 
 Dataview reads fields from the raw text of every paragraph, heading and list
 line, inline code included: "[key:: value]", "(key:: value)" and a line-leading
@@ -153,7 +153,7 @@ def test_metadata_title_shows_the_field_text_plainly():
     assert html_provider._derive_title("# a [inl:\\: 2\\] b\n", "slug") == "a [inl:: 2] b"
 
 
-# ── .md passthrough: inline code spans (#26) ────────────────────────────────
+# ── .md passthrough: inline code spans ────────────────────────────────
 # A code span shows its text raw: a backslash escape in it is a stray "\\".
 # Inside a span "::" (and "[[", "]]", a non-http "](") gets a zero-width space,
 # as html2md's inlineCode does; spans are found as CommonMark finds them.
@@ -192,7 +192,7 @@ def test_sanitize_markdown_code_span_scan_is_linear():
     assert "::" not in out
 
 
-# ── line-leading backtick runs that can't open a fence (#28) ──────────────────
+# ── line-leading backtick runs that can't open a fence ──────────────────
 # A backtick fence's info string can't hold a backtick (CommonMark), so a
 # line-leading run with another backtick later on the line is an inline code
 # span. It stays one: a zero-width space goes in front (the line then starts

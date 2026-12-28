@@ -390,7 +390,7 @@ def test_browser_popup_refused(guard, internal, fetch_page_mod):
 
 @browser
 def test_html2md_never_refetches_the_page(guard, internal, fetch_page_mod):
-    """#13: html2md converts the browser-rendered DOM. Nothing but the browser
+    """Html2md converts the browser-rendered DOM. Nothing but the browser
     contacts the server, so a server that cloaks other clients (here: redirects
     them to a refused address) never gets a second, unguarded-looking request."""
     seen = []
@@ -414,7 +414,7 @@ def test_html2md_never_refetches_the_page(guard, internal, fetch_page_mod):
 
 @browser
 def test_html2md_keeps_javascript_rendered_content(fetch_page_mod):
-    """#13 (no guard set): the markdown comes from the DOM after JavaScript ran."""
+    """The markdown comes from the DOM after JavaScript ran."""
     body = (
         f"<article><h1>T</h1><p id=s>Static placeholder text.</p>{LONG}</article>"
         "<script>document.getElementById('s').textContent="
@@ -431,7 +431,7 @@ def test_html2md_keeps_javascript_rendered_content(fetch_page_mod):
 
 @browser
 def test_html2md_keeps_shadow_dom_content(fetch_page_mod):
-    """#13: content a web component moves into its shadow root after load
+    """Content a web component moves into its shadow root after load
     (MDN's code examples do this) is part of the rendered page."""
     body = (
         f"<article><h1>T</h1>{LONG}<code-box></code-box></article>"
@@ -998,7 +998,7 @@ def test_proxy_request_body_is_streamed_and_deadlined():
         up.close()
 
 
-# ── urllib: resolve once, check every address, connect to it (#27) ─────────
+# ── urllib: resolve once, check every address, connect to it ─────────
 # Same rule as GuardProxy: the guard sees each address a name resolves to (as
 # an IP-literal URL) and the connection goes only to an address it checked, on
 # every hop. The guard here refuses the internal server only as an IP literal,
@@ -1144,7 +1144,7 @@ def test_urlopen_unresolvable_name_is_a_network_error(monkeypatch):
 
 def test_urlopen_guarded_refuses_non_http_schemes(internal):
     """Under a guard only http(s) is fetched: other urllib handlers (ftp:,
-    file:, data:) resolve and connect on their own, unpinned (#27)."""
+    file:, data:) resolve and connect on their own, unpinned."""
     with ug.using_url_guard(lambda u: None):
         for url in (f"ftp://127.0.0.1:{internal.port}/f", "file:///etc/hosts", "data:,x"):
             with pytest.raises(UrlRefusedError):

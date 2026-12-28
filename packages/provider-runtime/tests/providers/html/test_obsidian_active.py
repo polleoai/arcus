@@ -1,4 +1,4 @@
-"""#23 (gap): page text must not become content Obsidian runs.
+"""Page text must not become content Obsidian runs.
 
 Obsidian with the Dataview plugin runs fenced blocks such as ```dataviewjs (also
 ~~~ fences, and inside quotes and list items) and inline code that starts

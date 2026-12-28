@@ -1,4 +1,4 @@
-"""#37: opt-in robots.txt and a per-site rate limit.
+"""Opt-in robots.txt and a per-site rate limit.
 
 A collector sets ``set_fetch_policy(robots=True, min_interval=..., state_dir=...)``.
 Then, before every request arcus makes (urllib fetches, HEAD probes,

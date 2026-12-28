@@ -1,4 +1,4 @@
-"""#13: the html2md stage converts the browser-rendered DOM, never a second static fetch."""
+"""The html2md stage converts the browser-rendered DOM, never a second static fetch."""
 
 from __future__ import annotations
 

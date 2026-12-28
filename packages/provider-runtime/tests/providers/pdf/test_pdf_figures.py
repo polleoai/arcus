@@ -297,7 +297,7 @@ def test_place_figures_finds_missing_caption_in_text():
     assert "![Figure 4 Five workplace challenges.](doc.figures/figure-01-p2.png)" in out
 
 
-# ── pymupdf4llm 2.x picture-text markers (jivebug/arcus#15) ─────────────────
+# ── pymupdf4llm 2.x picture-text markers ────────────────────────────────────
 
 def test_caption_found_past_pymupdf4llm_2x_picture_text_block():
     """pymupdf4llm 2.x marks the text recognised inside a figure with HTML
@@ -333,8 +333,8 @@ def test_caption_before_figure_past_2x_block_when_reading_backward():
 
 
 def test_pdf_extras_cap_pymupdf4llm_below_2():
-    """pymupdf4llm 2.x's layout engine drops figures and caption text
-    (jivebug/arcus#15), so the extras that install it stay on 1.x."""
+    """pymupdf4llm 2.x's layout engine drops figures and caption text, so the
+    extras that install it stay on 1.x."""
     import tomllib
 
     pyproject = Path(__file__).resolve().parents[3] / "pyproject.toml"

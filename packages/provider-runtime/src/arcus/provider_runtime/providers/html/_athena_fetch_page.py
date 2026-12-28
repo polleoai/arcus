@@ -26,7 +26,7 @@ from arcus.provider_runtime.providers._shared.markdown_text import break_field_s
 
 class PageText(str):
     """A page's markdown (a plain str to every caller) that also carries the
-    page's embedded videos (#29) and audio (#32): `videos` and `audio` are
+    page's embedded videos and audio: `videos` and `audio` are
     lists, in document order, of {url, kind, poster, title, caption, md, after,
     n}: md is the item's lines in the body, after the text of the paragraph
     before it (a placement hint); n is its place among both lists."""
@@ -88,7 +88,7 @@ def _norm(s):
 def _place_videos(text, videos):
     """Put each video's lines after the paragraph that preceded it on the page
     (the first one at or after the previous video's place whose text holds the
-    end of that paragraph), or at the end; in order (#29). The plain-text
+    end of that paragraph), or at the end; in order. The plain-text
     fallback reads the page's text, which has no trace of a player."""
     paras = text.split('\n\n')
     start = 0
@@ -144,7 +144,7 @@ class _GuardSession:
         self.guard = guard
         self.proxy = proxy
         self.states = []
-        self.nav_urls = []  # main-frame URLs, for robots.txt after redirects (#37)
+        self.nav_urls = []  # main-frame URLs, for robots.txt after redirects
         self.rules_refused = []  # navigations robots.txt stopped before they were sent
 
     @property
@@ -165,7 +165,7 @@ def _new_page(browser, session, **kwargs):
     Without a guard this is exactly `browser.new_page(**kwargs)`.
     """
     ua = fetch_policy.current_user_agent()
-    if ua is not None:  # the caller's agent: header and navigator.userAgent (#38)
+    if ua is not None:  # the caller's agent: header and navigator.userAgent
         kwargs = {**kwargs, "user_agent": ua}
     if session.guard is None:
         page = browser.new_page(**kwargs)
@@ -183,7 +183,7 @@ def _new_page(browser, session, **kwargs):
 
 
 def _install_rules_route(page, session):
-    """robots.txt and the rate limit (#37) for every main-frame navigation
+    """robots.txt and the rate limit for every main-frame navigation
     the page starts, before it is sent: a disallowed one is aborted (and
     raised after the fetch), and each one takes its rate-limit turn. Other
     requests fall through to the guard's route, if any. The browser follows
@@ -513,7 +513,7 @@ def _outside_code(text, fn):
 
 
 # Lines equal to one of these labels are page chrome on docs/app sites,
-# unless the page's own content says them (#34; see _KEEP_CONTENT_LABELS_JS).
+# unless the page's own content says them (see _KEEP_CONTENT_LABELS_JS).
 _CHROME_LINES = frozenset({
     'Skip to main content',
     'Search...',
@@ -557,7 +557,7 @@ _CHROME_LINES = frozenset({
     'Forks',
 })
 
-# Article text equal to a one-word chrome label (#34): a FAQ answer "Yes", a
+# Article text equal to a one-word chrome label: a FAQ answer "Yes", a
 # "Code" heading, a list item "Continue". (Phrases like "Was this page
 # helpful?" or a gist's tagline are never article text and are always dropped.)
 # Each heading, paragraph, list item or FAQ entry whose whole text is such a
@@ -678,7 +678,7 @@ def _strip_spa_chrome(text, keep_mark=None):
                       '', text, flags=re.MULTILINE)
         return text
 
-    # Code blocks are left as written (#31).
+    # Code blocks are left as written.
     text = _outside_code(text, _drop_gist_chrome)
 
     CHROME_LINES = _CHROME_LINES
@@ -700,11 +700,11 @@ def _strip_spa_chrome(text, keep_mark=None):
     for line, in_code in _code_fence_lines(text):
         if in_code:
             # A fenced code block is the page's content as written: no line
-            # of it is chrome, and its indentation is meaning (#31).
+            # of it is chrome, and its indentation is meaning.
             out.append(line)
             continue
         if keep_mark and keep_mark in line:
-            out.append(line.replace(keep_mark, ''))  # the page's own text (#34)
+            out.append(line.replace(keep_mark, ''))  # the page's own text
             continue
         s = line.strip()
         # Also detect chrome lines with leading markdown markers
@@ -725,7 +725,7 @@ def _strip_spa_chrome(text, keep_mark=None):
     out2 = []
     # Leading indentation in prose that just happened to be indented in the
     # HTML is reduced (4+ spaces would read as a code block). Indentation that
-    # nests (#31) is kept: a list item under an open item, and an item's own
+    # nests is kept: a list item under an open item, and an item's own
     # paragraphs, media and code at its content column. cols holds the open
     # items' content columns, outermost first.
     cols = []
@@ -1202,7 +1202,7 @@ def _fetch_x_tweet(url, _session):
             if item['type'] == 'text':
                 val = item.get('value', '')
                 if not val.strip(): continue
-                val = escape_md_text(val)  # page text stays text (#23)
+                val = escape_md_text(val)  # page text stays text
                 val = _merge_inline_div_breaks(val)
                 val = _reconstruct_broken_urls(val)
                 val = _resolve_tco_links(val)
@@ -1297,7 +1297,7 @@ def _fetch_x_tweet(url, _session):
     # `images` return field gives the deduped flat list of all media URLs
     # found across the thread (caller-facing convenience; the composed
     # `text` already has them positioned correctly).
-    return {'text': break_field_seps(text), 'images': all_image_urls[:8]}  # pieces joined: no "::" (#25)
+    return {'text': break_field_seps(text), 'images': all_image_urls[:8]}  # pieces joined: no "::"
 
 
 _TCO_PATTERN = r'https?://t\.co/[A-Za-z0-9]+'
@@ -1547,7 +1547,7 @@ def _render_via_html2md(page, url, deep=False):
         html = page.evaluate(_RENDERED_HTML_JS)
     except Exception:
         return None
-    # Convert the DOM the browser rendered (#13). `--base-url` resolves
+    # Convert the DOM the browser rendered. `--base-url` resolves
     # relative hrefs/img-srcs against the page's final URL (after any
     # redirect) and never fetches: html2md's own `--url` mode would
     # download the page again, statically and outside the URL guard,
@@ -1561,7 +1561,7 @@ def _render_via_html2md(page, url, deep=False):
         for k, v in m.items():
             if isinstance(v, str):
                 m[k] = v.replace(mark, '')
-    # The videos (#29) and audio (#32) whose lines made it into the body.
+    # The videos and audio whose lines made it into the body.
     return PageText(md, [v for v in converted[1] if v['md'] in md],
                     [a for a in converted[2] if a['md'] in md])
 
@@ -1620,7 +1620,7 @@ def _resolve_relative_urls_in_markdown(text, base_url):
             return m.group(0)
         return re.sub(r'(\[[^\[\]]+\]\()((?:[^()\s]|\([^()\s]*\))+)(\))', _link_sub, text)
 
-    # Code blocks show markdown as written, links included (#31).
+    # Code blocks show markdown as written, links included.
     return _outside_code(text, _resolve)
 
 
@@ -1632,7 +1632,7 @@ def fetch_page(url, deep=False):
     return _final(_run_guarded(_fetch_page, url, deep))
 
 
-# Text-only mode (#39): the static HTML, read once over guarded urllib.
+# Text-only mode: the static HTML, read once over guarded urllib.
 TEXT_ONLY_MAX_BYTES = 5_000_000
 _TEXT_ONLY_MIN_CHARS = 200  # less article text than this: the page needs JavaScript
 _HTML_TYPES = ("text/html", "application/xhtml+xml")
@@ -1763,7 +1763,7 @@ def _fetch_page(url, _session, deep=False):
         return md
 
 
-# Content-root choice for the plain-text fallback (#10), mirroring html2md.mjs:
+# Content-root choice for the plain-text fallback, mirroring html2md.mjs:
 # a container holding under _THIN_ROOT_RATIO of the page's non-chrome text (on a
 # page with at least _THIN_ROOT_MIN_BODY such characters) is a teaser/hero or one post of many,
 # not the content root, so the next selector or the whole body is used instead.
@@ -1774,7 +1774,7 @@ _CONTENT_SELECTORS = ["article", ".feed-shared-update-v2__description", ".articl
                       "main", "[role='main']", ".article-body"]
 
 
-# Page chrome, removed from the DOM before the text is read (#21), mirroring
+# Page chrome, removed from the DOM before the text is read, mirroring
 # stripChrome in html2md.mjs: these elements and any element whose ARIA role is
 # navigation, banner, contentinfo or dialog, with their whole subtree, inside
 # the content element as well as around it. Runs after _DROP_LINK_MENUS_JS, so a
@@ -1807,7 +1807,7 @@ _CHROME_TEXT_JS = """() => {
 }"""
 
 
-# Site menus not marked up as navigation (#19), mirroring stripLinkMenus in
+# Site menus not marked up as navigation, mirroring stripLinkMenus in
 # html2md.mjs: an element with at least _MENU_MIN_LINKS real links (not "#" or
 # javascript:) and at most _MENU_MAX_CHARS_PER_LINK visible characters per link,
 # that ends before the page's title (its first <h1> with text outside links), is
@@ -1852,7 +1852,7 @@ _DROP_LINK_MENUS_JS = """([minLinks, maxChars]) => {
 }"""
 
 
-# Tables in the plain-text fallback (#30): innerText runs a table's cells
+# Tables in the plain-text fallback: innerText runs a table's cells
 # together. Each rendered table with no table inside it is read cell by cell,
 # then replaced by a token line (OPEN<nonce>-<n>CLOSE, private-use marks) that
 # _put_tables turns into a GFM table (or text blocks for a layout table) once
@@ -1883,7 +1883,7 @@ _MARK_TABLES_JS = """(nonce) => {
 
 
 _MARK_LISTS_JS = """(nonce) => {
-  // Each rendered <li> starts with a token naming its indent and marker (#31):
+  // Each rendered <li> starts with a token naming its indent and marker:
   // a child list is indented by its parent marker's width, an <ol> numbered
   // (start, value and reversed honoured). Items that don't render on their own
   // line (inline menus) and hidden ones get none.
@@ -1922,14 +1922,14 @@ _MARK_LISTS_JS = """(nonce) => {
       n += 1;
       marked = true;
     }
-    // The list's end, so the text after it starts a new block (#26).
+    // The list's end, so the text after it starts a new block.
     if (marked) list.after(document.createTextNode('\\ue014' + nonce + '-' + base + '\\ue015'));
   }
   return n;
 }"""
 
 def _put_tables(md, tables, nonce):
-    """Each table token in the escaped fallback text -> its markdown (#30)."""
+    """Each table token in the escaped fallback text -> its markdown."""
     if not tables:
         return md
 
@@ -1957,7 +1957,7 @@ def _put_tables(md, tables, nonce):
 
 def _put_lists(md, nonce):
     """Each list token in the escaped fallback text -> the item's indent and
-    marker (#31); the item's text follows on the same line. One pass over the
+    marker; the item's text follows on the same line. One pass over the
     tokens; the whitespace around each is trimmed with str.strip (linear)."""
     n = re.escape(nonce)
     tok = re.compile("\ue012" + n + r"-(\d{1,6})-(-|\d{1,9}\.)(-b)?\ue013|\ue014" + n + r"-(\d{1,6})\ue015")
@@ -1994,7 +1994,7 @@ def _put_lists(md, nonce):
 def _pick_main_text(page, tables=None, nonce=""):
     """Text of the page's content root, or None when the page has < 100 chars.
     With a `tables` list, the page's tables are read into it and left as
-    tokens in the text (#30; see _MARK_TABLES_JS)."""
+    tokens in the text (see _MARK_TABLES_JS)."""
     try:
         page.evaluate(_DROP_LINK_MENUS_JS, [_MENU_MIN_LINKS, _MENU_MAX_CHARS_PER_LINK])
     except Exception:
@@ -2037,7 +2037,7 @@ def _pick_main_text(page, tables=None, nonce=""):
 
 def _fallback_markdown(page, base_url):
     """The plain-text fallback's markdown: the content root's text, with the
-    page's embedded videos (#29) and audio (#32) placed after the paragraphs
+    page's embedded videos and audio placed after the paragraphs
     they followed. They are read from the DOM before the picker removes anything."""
     videos, audio = [], []
     try:
@@ -2057,7 +2057,7 @@ def _fallback_markdown(page, base_url):
 
 def _plain_text_to_markdown(text):
     """Plain page text (innerText) -> the note's markdown: cleaned, then escaped
-    so page text can't become a live tag, link or embed (#23)."""
+    so page text can't become a live tag, link or embed."""
     return escape_md_text(clean_text(text))
 
 
@@ -2073,8 +2073,8 @@ def clean_text(text):
     """Clean up extracted page text."""
     text = re.sub(r'\t+', ' ', text)
     # Drop lines that are only a UI label (a "Sign in" button, an "Accept all
-    # cookies" banner button). Prose mentioning these words keeps every word
-    # (#33): this used to cut any line from the word to its end.
+    # cookies" banner button). Prose mentioning these words keeps every word:
+    # this used to cut any line from the word to its end.
     text = _UI_LABEL_LINE.sub('', text)
     return re.sub(r'\n{3,}', '\n\n', text).strip()
 

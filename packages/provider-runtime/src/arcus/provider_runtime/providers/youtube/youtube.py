@@ -48,7 +48,7 @@ _METADATA_CACHE: dict[str, "object"] = {}
 def _cached_fetch_metadata(url: str):
     """Wraps ytdlp_adapter.fetch_metadata with a per-process URL cache.
     Text-only mode refuses first, cache hit or not: a hit would otherwise
-    lead to the NotebookLM fallback (#39)."""
+    lead to the NotebookLM fallback."""
     fetch_rules.refuse_in_text_only(url, "the video provider (yt-dlp, NotebookLM)")
     cached = _METADATA_CACHE.get(url)
     if cached is not None:
@@ -59,7 +59,7 @@ def _cached_fetch_metadata(url: str):
 
 
 def _escaped_segments(segments):
-    """Transcript segments with their text escaped as markdown text (#24)."""
+    """Transcript segments with their text escaped as markdown text."""
     return [type(s)(start_ms=s.start_ms, end_ms=s.end_ms, text=_mt.to_markdown_text(s.text))
             for s in segments]
 
@@ -132,7 +132,7 @@ class YouTubeProvider:
                 context.emit_progress("extracting")
                 segments = parse_vtt(captions.vtt_content)
                 paragraphs = build_paragraphs(segments)
-                # Caption text is untrusted (#24): escaped as text.
+                # Caption text is untrusted: escaped as text.
                 body = _mt.to_markdown_text("\n\n".join(paragraphs))
                 segments = _escaped_segments(segments)
 

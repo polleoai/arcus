@@ -1,4 +1,4 @@
-"""Page text -> markdown text that shows exactly that text (#23).
+"""Page text -> markdown text that shows exactly that text.
 
 Text taken from a page (or a post, or a slide) must never become markup in the
 note: "<img src=...>" or "![x](url)" shown as text on the page must not turn
@@ -23,7 +23,7 @@ _GAP_MARK = re.compile("(?<=['\u2019])\u200b")
 # invisible character before a "=" or a ":", between two colons or "$", between a
 # colon and a "%%", behind the backslash of a TeX command, and behind a backtick or "<".
 _UNESCAPE = re.compile(r"\\([\\\[\]`~:$%])|\u200b(?==|\\*:)|(?<=\$)\u200b(?=\\*\$)|(?<=\\)\u200b(?=[A-Za-z])|(?<=[`<])\u200b|&(?:(lt);\u200b|(lt|gt|amp);)")
-# A ":" that a second ":" follows: Dataview's inline field separator (#25).
+# A ":" that a second ":" follows: Dataview's inline field separator.
 _FIELD_SEP = re.compile(r":(?=:)")
 # A line that would open a fenced block (see escape_md_text).
 _FENCE_LINE = re.compile(r"^((?:[ \t>]|[-*+][ \t]|\d++[.)][ \t])*)(`{3,}|~{3,})", re.M)
@@ -60,7 +60,7 @@ def escape_md_text(s: str) -> str:
     are joined later (parser data chunks, tweet items). A line that would
     still open a fence gets its run escaped as a second line of defence.
     Last, every "::" becomes ":\\:" (renders "::"): Dataview reads "[k:: v]",
-    "(k:: v)" and "k:: v" from the raw text, escapes or not (#25). It reads the
+    "(k:: v)" and "k:: v" from the raw text, escapes or not. It reads the
     drawn note too, where this is "::" again: the last step (final_markdown)
     puts an invisible character there instead.
     """
@@ -72,7 +72,7 @@ def escape_md_text(s: str) -> str:
 
 
 def break_field_seps(md: str) -> str:
-    """Finished markdown text (no code) with every "::" written ":\\:" (#25).
+    """Finished markdown text (no code) with every "::" written ":\\:".
 
     For text built from separately escaped pieces: a ":" ending one piece and
     a ":" starting the next meet only once joined.
@@ -101,7 +101,7 @@ _ADDRESS_UNSAFE = re.compile(_URL_UNSAFE.format(""))
 
 def _encode_url(u: str, unsafe: re.Pattern[str]) -> str:
     u = unsafe.sub(lambda m: "%%%02X" % ord(m.group(0)), u)
-    return re.sub(r"(?<=:):", "%3A", u)  # no "::" field separator (#25)
+    return re.sub(r"(?<=:):", "%3A", u)  # no "::" field separator
 
 
 def markdown_url(u: str | None) -> str | None:
@@ -117,7 +117,7 @@ def address_text(u: str) -> str:
     return _encode_url(u, _ADDRESS_UNSAFE)
 
 
-# ── whole documents (#24) ────────────────────────────────────────────────────
+# ── whole documents ────────────────────────────────────────────────────
 
 def _is_figure_token(line: str) -> bool:
     # arcus's own figure markers (random per process, so a document can't forge
@@ -167,7 +167,7 @@ def tool_output_to_markdown(text: str, tool: str) -> str:
     return to_markdown_text(decode_tool_markdown(text, tool))
 
 
-# ── markdown sources (#24, policy 3 and 4) ───────────────────────────────────
+# ── markdown sources (policy 3 and 4) ───────────────────────────────────
 
 # Fence info strings kept on a code block from a captured .md: plain languages
 # only. Anything else (dataview, dataviewjs, js-engine, query, tasks, button,
@@ -195,13 +195,13 @@ _REF_DEF = re.compile(_UNESC + r"\](?=:\s*+(?!https?://))", re.I)
 # escaped one (whose span the rest of the run opens), with a possessive run:
 # a run with no "=" after it was otherwise rescanned from every backtick.
 _INLINE_QUERY = re.compile(_UNESC + r"((?:\\`|(?<!`))`++)(?=[\s" + chr(0xFEFF) + r"]*+\$?=)")
-# A line-leading backtick run with a backtick later on the line (#28): no
+# A line-leading backtick run with a backtick later on the line: no
 # fence by CommonMark (a backtick fence's info string can't hold a backtick),
 # but an inline code span. Lines that could open a fence are _FENCE_LINE.
 _LINE_LEADING_SPAN = re.compile(
     r"^((?:[ \t>]|[-*+][ \t]|\d++[.)][ \t])*)(`{3,}(?=[^\n]*`))", re.M)
 # A backtick run (with the backslashes before it) or a blank line, which ends
-# a paragraph and so any code span (#26).
+# a paragraph and so any code span.
 # The lookbehind starts a match only at the first backslash of a run: without
 # it a run of backslashes with no backtick was rescanned from each one.
 _SPAN_TOKEN = re.compile(r"(?<!\\)(\\*)(`+)|\n[ \t]*\n")
@@ -211,7 +211,7 @@ _CODE_PAIR = re.compile(r"[\[\]](?=[\[\]])|\](?=[(:]\s*+(?!https?://))|:(?=:)", 
 
 
 def _code_spans(text: str) -> list[tuple[int, int]]:
-    """Inline code spans in prose, as CommonMark finds them (#26).
+    """Inline code spans in prose, as CommonMark finds them.
 
     A backtick run opens a span that the next run of the same length in the
     same paragraph closes; with no such run it is literal text. A run after
@@ -254,7 +254,7 @@ def _code_spans(text: str) -> list[tuple[int, int]]:
 def _sanitize_inline(text: str) -> str:
     # Wikilinks/embeds, non-http links and Dataview fields (see _sanitize_prose):
     # a backslash escape outside code spans, a zero-width space inside them,
-    # where an escape would show as a stray "\" (#26).
+    # where an escape would show as a stray "\".
     out, pos = [], 0
     for start, end in _code_spans(text):
         out.append(_sanitize_text(text[pos:start]))
@@ -272,7 +272,7 @@ def _sanitize_text(text: str) -> str:
     # escaped, so it is no link at all.
     text = _LINK_TARGET.sub(r"\1\\]", text)
     text = _REF_DEF.sub(r"\1\\]", text)
-    # No Dataview inline field (#25): Dataview reads "::" in every paragraph,
+    # No Dataview inline field: Dataview reads "::" in every paragraph,
     # heading and list line, inline code included, and by its source in fenced
     # code blocks too: the last step sees to those, and to what this one leaves
     # in the drawn note (final_markdown). ":\\:" renders as "::" (in a link target, as ":").
@@ -290,7 +290,7 @@ def _sanitize_prose(text: str) -> str:
     # found: its escaped run opens none.) A line-leading backtick run with a
     # backtick later on the line is an inline code span, not a fence: a
     # zero-width space in front keeps it code and leaves the line starting
-    # with no fence for any parser; a backslash would show the span as text (#28).
+    # with no fence for any parser; a backslash would show the span as text.
     text = _LINE_LEADING_SPAN.sub(lambda m: m.group(1) + ZERO_WIDTH_SPACE + m.group(2), text)
     text = _FENCE_LINE.sub(r"\1\\\2", text)
     return break_templater(_sanitize_inline(text))
@@ -319,7 +319,7 @@ def sanitize_markdown(md: str) -> str:
     cost of not guessing code spans the way a renderer might not. In inline
     code spans (found as CommonMark finds them) "::", "[[" / "]]" and a
     non-http "](" get a zero-width space rather than a backslash, which a span
-    would show (#26); either one breaks the markup, so a span guessed wrong is
+    would show; either one breaks the markup, so a span guessed wrong is
     still safe.
     """
     lines = _frontmatter_to_block(md.replace("\r\n", "\n")).split("\n")

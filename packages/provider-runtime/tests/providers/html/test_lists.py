@@ -1,4 +1,4 @@
-"""#31: nested and ordered lists keep their structure.
+"""Nested and ordered lists keep their structure.
 
 A nested list used to merge its parent item with the first child ("- onea")
 and lose its depth, and an <ol> came out as "-" bullets. Now a child list is
@@ -156,7 +156,7 @@ def test_text_between_items_and_items_outside_a_list():
     assert "- orphan\n- two\n\nafter" in md, md
 
 
-# ── linear time (#22) on hostile lists ──────────────────────────────────────
+# ── linear time on hostile lists ──────────────────────────────────────
 
 BUDGET_S = 1.0
 

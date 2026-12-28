@@ -1,4 +1,4 @@
-"""#24: text from any captured source must stay text in the note (policy, PGM 2026-11-25).
+"""Text from any captured source must stay text in the note.
 
 Every captured source is untrusted. Non-markdown sources (txt, pdf, docs,
 youtube transcripts, image OCR) become escaped text; a source that is itself
@@ -30,7 +30,7 @@ PAYLOAD = [
     "~~~dataviewjs", "dv.paragraph(1)", "~~~",
     f"{BT * 3}dataviewjs", "dv.paragraph(2)", BT * 3,
     "[r]: file:///etc/passwd",
-    "fields [inl:: 2] and (par:: 3) and a:::b",  # Dataview inline fields (#25)
+    "fields [inl:: 2] and (par:: 3) and a:::b",  # Dataview inline fields
     "evil:: 1",
 ]
 EXEC_LANGS = ("dataviewjs", "dataview", "js-engine", "query", "tasks", "button", "run-js")
@@ -71,7 +71,7 @@ def assert_safe(md: str, *, fences_allowed: bool = False, local_ok: str = "") ->
     for m in REFDEF.finditer(md):
         assert re.match(r"https?://", m.group(1)), (m.group(1), md)
     assert not INLINE_QUERY.search(md), md
-    assert "::" not in md, md  # Dataview reads every "::" as a field (#25)
+    assert "::" not in md, md  # Dataview reads every "::" as a field
     for m in FENCE_LINE.finditer(md):
         assert fences_allowed, ("fence in escaped text", m.group(0), md)
         info = m.group(1).strip().split()[:1]

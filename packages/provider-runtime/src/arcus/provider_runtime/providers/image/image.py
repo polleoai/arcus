@@ -315,7 +315,7 @@ class ImageProvider:
                 title=_title_from(content, Path(filepath).stem),
                 slug=slug,
             ),
-            text=_mt.to_markdown_text(content),  # OCR text is untrusted (#24)
+            text=_mt.to_markdown_text(content),  # OCR text is untrusted
             segments=[],
             extracted_at=now_iso(),
         )

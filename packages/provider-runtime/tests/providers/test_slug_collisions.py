@@ -1,4 +1,4 @@
-"""Two inputs that map to one slug never overwrite each other (#14).
+"""Two inputs that map to one slug never overwrite each other.
 
 Every provider that derives its slug from a file or URL stem (pdf, docs, text,
 image, html) used to write `<slug>.md`/`.json`/`.figures/` for whichever

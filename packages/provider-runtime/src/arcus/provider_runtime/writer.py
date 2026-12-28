@@ -25,7 +25,7 @@ _SAFE_ID = re.compile(r"[A-Za-z0-9_-]+")
 class SlugTakenError(Exception):
     """An output stem already holds another source's extraction.
 
-    Raised by the writers instead of overwriting it (#14)."""
+    Raised by the writers instead of overwriting it."""
 
     def __init__(self, slug: str, owner: str | None, source_id: str) -> None:
         self.slug, self.owner, self.source_id = slug, owner, source_id
@@ -200,7 +200,7 @@ def write_success(out_dir: Path, slug: str, result: ExtractionResult) -> tuple[P
     elif re.match(r"^#{1,6}\s", stripped):  # body already opens with its own heading
         body = f"\n{stripped}\n"
     else:
-        # The title is untrusted metadata (#24): escaped as markdown text.
+        # The title is untrusted metadata: escaped as markdown text.
         body = f"\n# {escape_md_text(m.title)}\n\n{stripped}\n"
     # The last step again: a segment or text changed in place since the result was
     # made has not been through it. On a text that has, it changes nothing.

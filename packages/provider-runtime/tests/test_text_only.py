@@ -1,4 +1,4 @@
-"""#39: text-only mode: no JavaScript, no browser.
+"""Text-only mode: no JavaScript, no browser.
 
 With ``set_fetch_policy(text_only=True)`` arcus never starts a browser, runs
 page JavaScript or downloads a file. A web page is fetched once over arcus's

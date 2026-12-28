@@ -1,4 +1,4 @@
-"""#29: embedded videos are kept in place, in the body and in a `videos` list.
+"""Embedded videos are kept in place, in the body and in a `videos` list.
 
 A page that plays its videos with a JS player (Mux, Sanity "videoEmbed"
 blocks), a <video> element or a third-party iframe used to lose them without
@@ -315,7 +315,7 @@ def test_page_without_videos_is_unchanged():
     assert v == [] and md == r.stdout
 
 
-# ── linear time (#22) on hostile pages ──────────────────────────────────────
+# ── linear time on hostile pages ──────────────────────────────────────
 
 # CPU seconds of the converter process; linear work needs well under 0.2 s here.
 BUDGET_S = 1.0

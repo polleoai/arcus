@@ -18,7 +18,7 @@ const url = urlFlag !== -1 ? args[urlFlag + 1] : null;
 const baseFlag = args.indexOf('--base-url');
 const baseUrl = baseFlag !== -1 ? args[baseFlag + 1] : url;
 // --videos: also write the page's embedded videos to stderr, one line
-// "ARCUS_VIDEOS <json list>" (#29).
+// "ARCUS_VIDEOS <json list>".
 const wantVideos = args.includes('--videos');
 
 async function getHtml() {
@@ -37,8 +37,8 @@ async function getHtml() {
   return Buffer.concat(chunks).toString('utf-8');
 }
 
-// The page title, as markdown text (#23): decoded once and escaped. One
-// forward look for the first <title> and its close (#22): a regex retrying
+// The page title, as markdown text: decoded once and escaped. One
+// forward look for the first <title> and its close: a regex retrying
 // from every unclosed "<title" would be quadratic.
 function extractTitle(html) {
   const open = /<title(?![\w-])/i.exec(html);
@@ -67,7 +67,7 @@ function resolveUrl(src, baseUrl) {
   }
 }
 
-// Content-root choice (#10). The first <article>/<main> is the usual content
+// Content-root choice. The first <article>/<main> is the usual content
 // root, but on component-CMS pages (Adobe AEM "insights") it is a small hero/
 // teaser with the body in sibling containers after it, and on index pages it
 // is one post of many. When the chosen root holds under THIN_ROOT_RATIO of the
@@ -123,7 +123,7 @@ function stripChrome(html) {
   return out + html.slice(pos);
 }
 
-// Site menus not marked up as navigation (#19). A mega-menu built from plain
+// Site menus not marked up as navigation. A mega-menu built from plain
 // <div>/<section>/<ul> blocks (link cards, "Key Links" columns) escapes the
 // tag and role checks above. Such a block is many real links with little text
 // between them: at least MENU_MIN_LINKS links (same-page "#" and javascript:
@@ -247,7 +247,7 @@ function pickContentRoot(html) {
   return root;
 }
 
-// ── Embedded videos (#29) ───────────────────────────────────────────────────
+// ── Embedded videos ───────────────────────────────────────────────────
 //
 // A video played by a JS player, a <video> element or a video site's iframe is
 // kept at its place: "[Video: <title>](<url>)", then its caption as an italic
@@ -268,7 +268,7 @@ const VIDEO_REF_RE = new RegExp(`${VIDEO_OPEN}(\\d+)${VIDEO_CLOSE}`, 'g');
 const VIDEO_TOKEN_TEST_RE = new RegExp(`${VIDEO_OPEN}\\d+${VIDEO_CLOSE}`);
 const MUX_ID_RE = /^[A-Za-z0-9]+$/;
 const DATA_VIDEO_MAX = 50;  // playback ids looked at per page (each costs a local scan)
-const VIDEO_MAX = 200;  // videos kept per page; any further video element is dropped, as before #29
+const VIDEO_MAX = 200;  // videos kept per page; any further video element is dropped, as before
 
 function muxVideo(id) {
   return { url: `https://stream.mux.com/${id}.m3u8`, kind: 'hls', poster: `https://image.mux.com/${id}/thumbnail.jpg` };
@@ -284,9 +284,9 @@ function fileKind(url, type) {
 
 function oneLine(s) { return (s || '').replace(/\s+/g, ' ').trim(); }
 
-// A video or audio site's player iframe → its canonical URL (or null). Video
-// (#29, #32): YouTube, Vimeo, Loom, Wistia, Dailymotion, Twitch, TikTok. Audio
-// (#32): Spotify, Apple Podcasts, SoundCloud. Each id is checked against what
+// A video or audio site's player iframe → its canonical URL (or null). Video:
+// YouTube, Vimeo, Loom, Wistia, Dailymotion, Twitch, TikTok. Audio:
+// Spotify, Apple Podcasts, SoundCloud. Each id is checked against what
 // the site uses, so nothing else of the iframe URL reaches the note.
 function iframeMedia(src) {
   let m;
@@ -348,7 +348,7 @@ function iframeMedia(src) {
   return null;
 }
 
-// An audio file's kind, from its type or extension (#32).
+// An audio file's kind, from its type or extension.
 function audioKind(url, type) {
   const t = (type || '').toLowerCase().split(';')[0].trim();
   const byType = { 'audio/mpeg': 'mp3', 'audio/mp3': 'mp3', 'audio/ogg': 'ogg', 'audio/mp4': 'm4a', 'audio/x-m4a': 'm4a',
@@ -387,7 +387,7 @@ function elementVideo(tag, attrs, inner, baseUrl) {
     const v = src ? iframeMedia(src) : null;
     return v ? { ...v, title, caption: '' } : null;
   }
-  // <video> / <audio> (#32)
+  // <video> / <audio>
   let url = httpUrl(attrValue(attrs, 'src'), baseUrl), type = attrValue(attrs, 'type');
   if (!url) {
     for (const s of inner.matchAll(/<source(?![\w-])[^>]*>/gi)) {
@@ -504,7 +504,7 @@ function isMux(v) { return v && typeof v === 'object' && !Array.isArray(v) && ty
 function collectDataVideos(html) {
   const out = [], seen = new Set();
   let budget = DATA_VIDEO_MAX;
-  // Script bodies by a forward indexOf scan (linear, #22): "<script", its ">",
+  // Script bodies by a forward indexOf scan (linear): "<script", its ">",
   // then the next "</script".
   const lower = html.toLowerCase();
   for (let i = lower.indexOf('<script'); i !== -1; ) {
@@ -575,7 +575,7 @@ function videoMarkdown(v) {
 }
 
 // The videos list and each token's lines, in one pass over the paragraphs
-// (linear, #22): a video's placement hint is the last paragraph before it.
+// (linear): a video's placement hint is the last paragraph before it.
 function placeVideos(text, vids, data, list, audio = []) {
   // Id-less players left: the page data's videos not placed yet, in order,
   // when there are exactly as many.
@@ -618,13 +618,13 @@ function placeVideos(text, vids, data, list, audio = []) {
 
 function htmlToMarkdown(html, baseUrl, videos = [], audio = []) {
   // A page can't forge a placeholder: arcus's marks are taken out here, and
-  // decodeEntities never makes one. Embedded videos (#29): the page data is
+  // decodeEntities never makes one. Embedded videos: the page data is
   // read before anything (scripts included) is stripped.
   html = html.replace(MARK_RE, '');
   const data = collectDataVideos(html);
   const vids = [];
 
-  // Linear time (#22): every rule below sees balanced, canonical markup.
+  // Linear time: every rule below sees balanced, canonical markup.
   let text = pickContentRoot(balanceMarkup(html));
 
   // Remove HTML comments, then unmarked site menus (see stripLinkMenus; before
@@ -636,14 +636,14 @@ function htmlToMarkdown(html, baseUrl, videos = [], audio = []) {
   text = markVideos(text, baseUrl, vids, data);
   text = stripChrome(text);
 
-  // Page text stays text (#23): escapeMarkup decodes each text node once and
+  // Page text stays text: escapeMarkup decodes each text node once and
   // escapes it for markdown, rewrites every tag with clean double-quoted
   // attributes, and turns <pre>/<code> into finished markdown held aside
   // until the end. Nothing below ever decodes entities again.
   const code = [];
   text = escapeMarkup(text, code);
 
-  // Every converter matches only its own element (#20): each open tag ends at a
+  // Every converter matches only its own element: each open tag ends at a
   // tag-name boundary, (?![\w-]), so <b> isn't <button>/<br>/<blockquote>,
   // <i> isn't <input>/<ins>, <em> isn't <embed>, <li> isn't <link> and <a>
   // isn't <area>/<abbr>; attributes are read by exact name (attrValue), so
@@ -660,7 +660,7 @@ function htmlToMarkdown(html, baseUrl, videos = [], audio = []) {
   text = replaceElements(text, A_OPEN_RE, (_w, open, c) => {
     const href = attrValue(open[2], 'href');
     if (href === null) return c;  // not a link: keep its content
-    if (VIDEO_TOKEN_TEST_RE.test(c)) return c;  // a video inside a link stays the video (#29)
+    if (VIDEO_TOKEN_TEST_RE.test(c)) return c;  // a video inside a link stays the video
     const label = stripTags(c).trim();
     if (!label) return '';
     if (href.startsWith('#')) return label;
@@ -699,15 +699,15 @@ function htmlToMarkdown(html, baseUrl, videos = [], audio = []) {
   text = replaceElements(text, /<(strong|b)(?![\w-])[^>]*>/gi, emphasis('**'));
   text = replaceElements(text, /<(em|i)(?![\w-])[^>]*>/gi, emphasis('*'));
 
-  // Tables (#30): after the inline rules, so a cell keeps its links and
+  // Tables: after the inline rules, so a cell keeps its links and
   // emphasis; before blocks, so a layout table's cells become blocks.
   text = convertTables(text, code).replace(HEADING_MARK_RE, '');
-  // Lists keep their nesting and numbers (#31); before quotes, so a list in a
+  // Lists keep their nesting and numbers; before quotes, so a list in a
   // quote stays a list.
   const listCode = new Set();
   text = convertLists(text, code, listCode);
 
-  // Convert blockquotes. A blank line before and after (#26): text right
+  // Convert blockquotes. A blank line before and after: text right
   // after a quote line would otherwise be a lazy continuation and join it.
   text = replaceElements(text, /<(blockquote)(?![\w-])[^>]*>/gi, (_w, _open, c) => {
     return '\n\n' + stripTags(c).trim().split('\n').map(l => `> ${l.trim()}`).join('\n') + '\n\n';
@@ -718,7 +718,7 @@ function htmlToMarkdown(html, baseUrl, videos = [], audio = []) {
 
   // Convert paragraphs and divs to double newlines
   text = text.replace(/<\/p\s*>/gi, '\n\n');
-  // A FAQ's question and answer, and a definition list's terms, are blocks too (#34).
+  // A FAQ's question and answer, and a definition list's terms, are blocks too.
   text = text.replace(/<\/(?:summary|details|dt|dd|dl)\s*>/gi, '\n\n');
   text = text.replace(/<br(?![\w-])[^>]*>/gi, '\n');
   text = text.replace(/<\/div\s*>/gi, '\n');
@@ -733,7 +733,7 @@ function htmlToMarkdown(html, baseUrl, videos = [], audio = []) {
   // friends); generated code is still held aside here.
   text = neutralizeFences(text);
 
-  // Text pieces were escaped one by one (#25): a ":" ending one and a ":"
+  // Text pieces were escaped one by one: a ":" ending one and a ":"
   // starting the next meet only now (so do "<" and "%"). Empty code goes first, so none sits
   // between them; the code itself (still held aside) is not touched.
   text = text.replace(CODE_REF_RE, (m, k) => (code[Number(k)] ? m : ''));
@@ -756,13 +756,13 @@ function htmlToMarkdown(html, baseUrl, videos = [], audio = []) {
   text = text.replace(/^[ \t]+/gm, (m) => m.replace(/\t/g, '  ')); // tabs to spaces
   text = text.trim();
 
-  // Videos last (#29): each token becomes its finished lines, in document order.
+  // Videos last: each token becomes its finished lines, in document order.
   text = placeVideos(text, vids, data, videos, audio);
   // "\n" is the only line end written.
   return text.replace(/\n{3,}/g, '\n\n').trim().replace(/\r\n?/g, '\n');
 }
 
-// ── Linear time (#22) ───────────────────────────────────────────────────────
+// ── Linear time ───────────────────────────────────────────────────────
 //
 // The rules above are regexes that pair an open tag with its close. On markup
 // with unclosed tags each attempt rescanned to the end of the page (quadratic;
@@ -849,7 +849,7 @@ function balanceMarkup(html) {
   return out;
 }
 
-// ── Page text → markdown text (#23) ─────────────────────────────────────────
+// ── Page text → markdown text ─────────────────────────────────────────
 //
 // Page text must never become markup in the note: a page that shows
 // "&lt;img src=...&gt;" or "![x](url)" as text, or hides a tag in an attribute,
@@ -871,7 +871,7 @@ const CODE_MARK_RE = new RegExp(`[${CODE_OPEN}${CODE_CLOSE}]`, 'g');
 const CODE_REF_RE = new RegExp(`${CODE_OPEN}(\\d+)${CODE_CLOSE}`, 'g');
 const ADJACENT_CODE_RE = new RegExp(`${CODE_OPEN}(\\d+)${CODE_CLOSE}(?=${CODE_OPEN}(\\d+)${CODE_CLOSE})`, 'g');
 
-// ── Tables (#30) ────────────────────────────────────────────────────────────
+// ── Tables ────────────────────────────────────────────────────────────
 //
 // A data table becomes a GFM pipe table: the header is the first row (a thead
 // or th row when the page has one), a cell's content is one line with its
@@ -902,7 +902,7 @@ const HEADING_MARK = String.fromCharCode(0xE004);
 const HEADING_MARK_RE = new RegExp(HEADING_MARK, 'g');
 const CELL_HEADING_RE = new RegExp(`${HEADING_MARK}#{1,6}[ \\t]+`, 'g');
 
-// ── Lists (#31) ─────────────────────────────────────────────────────────────
+// ── Lists ─────────────────────────────────────────────────────────────
 //
 // One linear stack scan over <ul>/<ol>/<li>: a child list is indented under
 // its parent item by the parent marker's width ("- " 2, "10. " 4), an <ol> is
@@ -1187,7 +1187,7 @@ function escapeText(s) {
     .replace(/</g, '&lt;')
     .replace(/\[/g, '\\[').replace(/\]/g, '\\]')
     .replace(LT_PERCENT_RE, '&lt;' + ZERO_WIDTH_SPACE)
-    .replace(/:(?=:)/g, ':\\');  // no Dataview inline field "k:: v" (#25); as athena's note_safety
+    .replace(/:(?=:)/g, ':\\');  // no Dataview inline field "k:: v"; as athena's note_safety
 }
 
 function escapeAttr(s) {
@@ -1206,7 +1206,7 @@ function markdownUrl(u) {
   if (!u || !/^https?:\/\/[^\s/?#]/i.test(u)) return null;
   return u.replace(/[\s\x00-\x1f\x7f()<>`]|\\(?=[!-/:-@[-`{-~\s\x00-\x1f\x7f]|$)|\[(?=\[)/g,
     (c) => '%' + c.charCodeAt(0).toString(16).toUpperCase().padStart(2, '0'))
-    .replace(/(?<=:):/g, '%3A');  // no "::" field separator (#25)
+    .replace(/(?<=:):/g, '%3A');  // no "::" field separator
 }
 
 const TAG_NAME_RE = /[a-zA-Z][^\s\/>]*/y;
@@ -1322,7 +1322,7 @@ function inlineCode(s) {
   let t = s.replace(/\s+/g, (w) => (w.includes('\n') ? ' ' : w));
   if (!t.trim()) return '';
   if (INLINE_QUERY_RE.test(t)) t = ZERO_WIDTH_SPACE + t;
-  // Dataview reads "k:: v" inside inline code too (#25); code can't hold an
+  // Dataview reads "k:: v" inside inline code too; code can't hold an
   // escape, so a zero-width space splits each "::".
   t = t.replace(/:(?=:)/g, ':' + ZERO_WIDTH_SPACE);
   const fence = '`'.repeat(longestBacktickRun(t) + 1);
@@ -1341,7 +1341,7 @@ function codeBlock(s) {
   return `\n\n${fence}\n${t}\n${fence}\n\n`;
 }
 
-// A code block inside a list item (listCode, #31) is indented with the item:
+// A code block inside a list item (listCode) is indented with the item:
 // the spaces before it on its line.
 function restoreCode(text, code, listCode = new Set()) {
   return text.replace(LIST_CODE_REF_RE, (_, pad = '', k) => {
@@ -1408,7 +1408,7 @@ function attrValue(tag, name) {
   return m ? decodeEntities(m[1]) : null;
 }
 
-// Element converters (#22, ReDoS): each open tag openRe finds (group 1 its
+// Element converters (ReDoS): each open tag openRe finds (group 1 its
 // name) is paired with the first close tag of that name after it, as
 // "<open>[\s\S]*?<\/name\s*>" would, and the element is replaced with
 // fn(whole, open, inner). An open with no close after it stays as written, or

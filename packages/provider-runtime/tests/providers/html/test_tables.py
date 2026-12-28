@@ -1,4 +1,4 @@
-"""#30: HTML tables keep their rows and columns.
+"""HTML tables keep their rows and columns.
 
 A <table> used to come out as its cells run together ("NameScoreA1B2"): the
 data was in the capture but unreadable. A data table now becomes a GFM pipe
@@ -149,7 +149,7 @@ def test_a_notice_beside_an_icon_is_layout():
     assert "This article needs sources." in md and _no_table_lines(md), md
 
 
-# ── linear time (#22) on hostile tables ─────────────────────────────────────
+# ── linear time on hostile tables ─────────────────────────────────────
 
 BUDGET_S = 1.0
 

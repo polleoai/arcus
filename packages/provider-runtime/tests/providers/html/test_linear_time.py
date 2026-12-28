@@ -1,4 +1,4 @@
-"""#22 (gauntlet F-AR-010): html2md converts in time linear in the page size.
+"""Html2md converts in time linear in the page size.
 
 Unclosed tags made rules rescan to the end of the page from every open tag:
 the pair converters (<a>, <h1>, <b>, <em>, <strong>, <li>, <blockquote>), the

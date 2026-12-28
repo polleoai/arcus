@@ -1,4 +1,4 @@
-"""#23 (security review): a fence can't be assembled from separately escaped pieces.
+"""A fence can't be assembled from separately escaped pieces.
 
 A tilde run split across text fragments (an empty <code> between them, a tag
 that splits a parser data chunk, escaped pieces joined later) must not come
