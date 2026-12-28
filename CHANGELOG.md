@@ -9,8 +9,9 @@ semver (no leading `v`) to match the release-tag convention.
 ## [0.13.4] — 2026-12-29
 
 A security release. Text from a captured page or file could still become live
-content in a note. **The output changes:** captured text, code blocks included,
-can now hold an invisible character (U+200B).
+content in a note. **The output changes:** captured text, code blocks and
+properties included, can now hold an invisible character (U+200B), and formulas
+are shown as their source.
 
 ### Security
 - **A web page could put live content into its note:** an HTML tag, an embed of
@@ -49,18 +50,22 @@ can now hold an invisible character (U+200B).
   `ExtractionResult.text`, its segments, the JSON file and the note.
 - **Code blocks can hold an invisible character (U+200B).** `#include <stdlib.h>`
   or `List<String>` copied from a note doesn't compile until it is removed. On
-  400 real documentation pages this touched 12% of the code blocks.
-- In a link's address outside code, `$=` is written `%24=`, and more characters
-  are percent-encoded. The address leads to the same page.
+  400 real documentation pages this touched 13% of the code blocks.
+- **Formulas and diagrams are not drawn.** `$x^2$` shows as it is written, and a
+  `mermaid` block is plain code. Formulas are to be drawn again in 0.13.5.
+- In a link's address in the text, `$` is written `%24`, and more characters are
+  percent-encoded. The address leads to the same page.
 - Near a line like `[name]: address`, some `=` and `]` in addresses are
   percent-encoded too, in code as well. Most pages read that the same; a server
   may not take an encoded `=` for the sign between a name and its value.
 - A text never begins with `---`. A line across at the very top becomes `***`,
   which looks the same.
-- A value in a note's properties can differ from the one in the JSON file by the
-  same invisible character. The JSON's `metadata` has the true value.
-- An ordinary page takes as long as before. The largest of the 400 sample pages
-  takes about twice as long (0.37 s instead of 0.18 s, without the download).
+- **A title, an author or an address in a note's properties can hold the same
+  invisible character.** A search for the typed text may miss such a note, and
+  some addresses open another page or none. The JSON file has the true value.
+  The integration guide says which addresses stay as they are.
+- The last step takes about 0.01 s for an ordinary page, and longer for a very
+  large one.
 - The release workflow names every action by its full commit and builds with
   tools fixed by version and hash. The same commit gives the same files.
 
@@ -68,6 +73,8 @@ can now hold an invisible character (U+200B).
 - Notes captured with an earlier version stay as they are. Capture the source
   again with `--force` to replace one.
 - Inline code of plugins other than Templater and Dataview.
+- Dataview queries of your own that join values or list items of captured notes.
+  The integration guide says which ones to avoid.
 - `metadata` and `extractor_detail` in the JSON are the source's plain text:
   escape them before you write them into a note or a page.
 
