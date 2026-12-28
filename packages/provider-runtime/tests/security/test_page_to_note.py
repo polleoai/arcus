@@ -567,16 +567,28 @@ def test_the_json_beside_a_note_decides_only_if_it_is_that_notes(tmp_path):
     (tmp_path / "a.md").write_text(f"---\nsource_id: {json.dumps(writer._note_value(mine))}\n---\n\nx", encoding="utf-8")
     for true, owner in ((mine, True), (same_value, False), (other, True)):       # the last: the JSON of another source, the note's word counts
         (tmp_path / "a.json").write_text(json.dumps({"source_id": true}), encoding="utf-8")
-        assert (writer.claim_slug(tmp_path, "a", mine) == "a") is owner, true
+        assert writer._is_from(writer._note_value(mine), tmp_path / "a.json", mine) is owner, true
 
 
 def test_writing_over_another_sources_note_is_refused(tmp_path):
+    from arcus.provider_runtime.types import ExtractionResult, SourceMetadata
     mine, same_value = "https://x.test/a<%", "https://x.test/a<\u200b%"
-    (tmp_path / "a.md").write_text(f"---\nsource_id: {json.dumps(writer._note_value(mine))}\n---\n\nx", encoding="utf-8")
-    (tmp_path / "a.json").write_text(json.dumps({"source_id": same_value}), encoding="utf-8")
-    writer._check_owner(tmp_path, "a", same_value)
+    assert writer._note_value(mine) == writer._note_value(same_value)       # only the JSON tells them apart
+    writer.write_success(tmp_path, "a", ExtractionResult(
+        status="success", kind="html", extractor_detail={}, text="x", segments=[], assets=[],
+        metadata=SourceMetadata(source=same_value, source_id=same_value, title="t", slug="a"),
+        extracted_at="2026-12-28T00:00:00+00:00"))
+    before = {f.name: f.read_bytes() for f in tmp_path.iterdir()}
+    # Its own source finds it again, may write it again and gets its name back ...
+    assert writer.cache_hit_exists(tmp_path, "a", same_value) == (tmp_path / "a.md").resolve()
+    writer._check_owner(tmp_path, "a", same_value, True)
+    assert writer.claim_slug(tmp_path, "a", same_value) == "a"
+    # ... the other one doesn't.
+    assert writer.cache_hit_exists(tmp_path, "a", mine) is None
     with pytest.raises(writer.SlugTakenError):
-        writer._check_owner(tmp_path, "a", mine)
+        writer._check_owner(tmp_path, "a", mine, True)
+    assert writer.claim_slug(tmp_path, "a", mine) != "a"
+    assert {f.name: f.read_bytes() for f in tmp_path.iterdir()} == before
 
 
 def test_a_slide_deck_asked_for_by_itself_is_finished_markdown():
