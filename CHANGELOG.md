@@ -73,8 +73,9 @@ are shown as their source.
 - Notes captured with an earlier version stay as they are. Capture the source
   again with `--force` to replace one.
 - Inline code of plugins other than Templater and Dataview.
-- Dataview queries of your own that join values or list items of captured notes.
-  The integration guide says which ones to avoid.
+- **Three kinds of Dataview query of your own:** values of captured notes joined
+  with a colon, their list items joined on one line, and backticks around a value.
+  Change them now: the integration guide shows each one and what to write instead.
 - `metadata` and `extractor_detail` in the JSON are the source's plain text:
   escape them before you write them into a note or a page.
 

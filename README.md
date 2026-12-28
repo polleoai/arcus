@@ -72,8 +72,9 @@ arcus --list-providers             # show registered provider kinds
 **The text is made inert for notes.** It can hold invisible characters
 (U+200B), in code blocks too: `#include <stdlib.h>`, `List<String>`,
 `std::string` or `Vec::new()` copied from a note doesn't compile until they are
-removed. A Dataview query of your own that joins values with a colon, or joins the
-text of list items, can still put something active together that arcus can't see.
+removed. Three kinds of Dataview query of your own are not protected by 0.13.4:
+values joined with a colon, list items joined on one line, and backticks around a
+value. Change them now; the guide shows how.
 Only notes captured with 0.13.4 or later are protected, and the inline code of
 plugins other than Templater and Dataview isn't covered.
 See the [integration guide](docs/integration-guide.md).

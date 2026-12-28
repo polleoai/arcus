@@ -719,10 +719,8 @@ def inert_value(s: str) -> str:
     s = s.replace("\0", "\ufffd").replace("\x85", "")      # as final_markdown; YAML folds U+0085, so it wouldn't read back the same
     s = _FENCE_RUN.sub(lambda m: m.group() + ZERO_WIDTH_SPACE, s)
     s = _MACRO.sub(lambda m: m.group() + ZERO_WIDTH_SPACE, s)
-    # A table draws a formula, so no command and no two colons (_DOUBLE). With or without a "$" in
-    # it: a user's query may join this value with others that have one ('title + " by " + author').
-    # Not covered: a query that writes a colon of its own between them, or backticks around a value
-    # (the integration guide says so).
+    # A table draws a formula, so no command and no two colons (_DOUBLE), with or without a "$" in
+    # it. The integration guide says which queries of a user's own aren't covered.
     s = _apart(re.sub(r"\\(?!\u200b)", "\\\\" + ZERO_WIDTH_SPACE, s))
     s = _behind_columns(break_templater(_QUERY.sub("`" + ZERO_WIDTH_SPACE, _in_code(s))))
     return s.replace("$=", "$" + ZERO_WIDTH_SPACE + "=")

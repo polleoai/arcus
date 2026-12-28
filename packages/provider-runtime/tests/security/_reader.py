@@ -121,9 +121,8 @@ def formulas_when_cut(md: str) -> list[str]:
 
 
 def formulas_in_values(note: str) -> list[str]:
-    """A property that a dashboard draws, on its own or joined with others: they may
-    have the "$" that this one hasn't, and end with a colon. So no backslash is without
-    U+200B behind it, and all colons are apart, the first one too."""
+    """A property that a dashboard draws: no backslash is without U+200B behind it, and
+    all colons are apart, the first one too, with or without a "$"."""
     found, todo = [], [yaml.safe_load(note.split("\n---", 1)[0])] if note.startswith("---") else []
     while todo:
         value = todo.pop()

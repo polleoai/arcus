@@ -93,17 +93,15 @@ images   = payload.get("extractor_detail", {}).get("images", [])
 ### Notes that matter in practice
 
 - **`text` is safe to write into a note, `metadata` is not.** `text` and each
-  segment's text are finished, inert Markdown, each by itself: `a:` and `:b`
-  put side by side give `a::b`. Join segments with a line end, or pass the
+  segment's text are finished, inert Markdown, each by itself. Joined on one line
+  they may not be: join segments with a line end, or pass the
   joined text through `final_markdown`. `metadata` (title, author, description)
   and `extractor_detail` are the source's plain text: escape them before you
   write them into Markdown, HTML or a template.
 - **Every `::` holds an invisible character, in code too.** `std::string`,
   `Vec::new()` or `Data.Map::Map` copied from a note doesn't compile until it is
-  removed. Dataview reads `[key:: value]` as a field, in code blocks too, and once
-  more from the drawn note, where no escape is left, and draws the value as
-  Markdown: a page could embed a private note or run a query that way. In a
-  link's address the second colon is written `%3A`.
+  removed. Dataview reads `::` as the sign of a field, in code blocks too, so a page
+  could set one. In a link's address the second colon is written `%3A`.
 - **Pictures from the web stay, and Obsidian loads them** when the note is
   opened, so their server learns of it. Links stay too, if they go to
   `http`/`https`. A mail address stays as text; Obsidian makes a `mailto:` link
@@ -117,8 +115,7 @@ images   = payload.get("extractor_detail", {}).get("images", [])
   of `\n` and the like (`"$a\n$b"`) and before a `:` that a blank, a `'`, a `>`
   or a backtick stands in front of (`$x ? 1 : $y`), behind some at a line's end, and in every `$$` (a
   quote with a line of only `>` in it counts as one paragraph); in a property
-  behind every backslash and before such a `:`, with a `$` or without, since a
-  query of yours may join it with another one (`title + " by " + author`); in some links; in
+  behind every backslash and before such a `:`, with a `$` or without; in some links; in
   a fence that names a plugin's language, inside a longer block; and before a `=`
   that begins a line, that stands behind four or more columns of blank or a tab (`a     = b`), that follows an address, a
   mail address or `$…$` at the start of an indented line (`    a/b = 1`), or that
@@ -131,32 +128,25 @@ images   = payload.get("extractor_detail", {}).get("images", [])
   `segments` have the same characters. Don't strip them from anything that goes
   into a note.
 - **Formulas are not drawn, they show as their source.** Every `$` in text gets a
-  backslash (`\$x^2\$`), so Obsidian shows `$x^2$` as it is written. A formula is a
-  program: Obsidian runs it before Dataview reads the drawn note, and with a macro
-  it can write a field there that stands nowhere in the page. Since the backslash
-  doesn't hold in every place (none stands in inline code, where it would show, and
-  Obsidian may take that for text), nothing works between two `$` of the note either:
-  no TeX command, and no two colons come together. That doesn't hold for text that a
-  query of yours puts together (next point). Drawing
+  backslash (`\$x^2\$`), so Obsidian shows `$x^2$` as it is written. A formula from
+  a page can do more than show maths. As a second safeguard, TeX commands and double
+  colons between two `$` hold the invisible character too, in code as well. Drawing
   is to come back in a later version. In a link's address `$` is written `%24`, the same
   address in another spelling. In an address that stands in the text by itself a
   `$` behind a bracket, a quote, a `*` or a `|` gets the backslash instead, since the
   address may have ended there.
-- **A query of yours can put together what no part holds.** The note is inert as it
-  stands, and so is each property by itself. But Dataview draws what a query joins as
-  Markdown, and arcus can't see that text:
-  - **Values joined with a colon**, as in `LIST title + ": " + author`: a title that
-    ends in a colon and yours make `::`, a field, and the author's text is its value.
-    Another sign between them (`" by "`, `", "`, `" - "`), or a column for each, is safe
-    from that.
-  - **The text of list items or tasks on one line**, as in
-    `LIST join(file.lists.text, ", ")` or `dv.markdownTaskList`: a formula can begin in
-    one item and end in the next. The ordinary `TASK` and `LIST` views draw each item by
-    itself and are not affected.
-  - **Backticks around a value**: a title like `=this.file.name` then runs as a query.
+- **Three kinds of Dataview query of your own are not protected by 0.13.4. Change
+  them now**, also in DataviewJS and in inline queries. The note is inert as it
+  stands, and so is each property and each list item shown by itself. But arcus can't
+  see the text that a query puts together from captured notes, and a source can be
+  written to abuse that.
 
-  A page or a video can be written for such a query and then embed another note of
-  yours or run a query. Don't use these three with captured notes.
+  | Your query | Not protected | Write instead |
+  |---|---|---|
+  | joins values with a colon | `LIST title + ": " + author` | `LIST title + " by " + author`, or a column for each: `TABLE title, author` |
+  | puts the text of list items or tasks on one line | `LIST join(file.lists.text, ", ")`, `dv.markdownTaskList(…)` | `LIST file.lists.text` or `TASK`, which show each item by itself |
+  | puts backticks around a value | ``LIST "`" + title + "`"`` | `LIST title` |
+
 - **Diagrams are not drawn either.** A ```` ```mermaid ```` block is plain code.
 - **Python in a code block mostly stays as it is.** `if x[0]:`, `for a in b[1]:`
   and `x = 1` do. A `]:` gets the character when no name, `)` or `]` stands
@@ -173,9 +163,9 @@ images   = payload.get("extractor_detail", {}).get("images", [])
   `***`, which looks the same. Written into a file without properties of its
   own, `---` would begin some, with whatever the page says in them. So don't
   give `final_markdown` a whole note: its own properties would go.
-- **Only what Obsidian itself, Templater and Dataview run is covered.** Other
-  plugins' inline code (`INPUT[…]`, `` `button-…` ``, `` `dice: …` ``) stays as
-  it is.
+- **Only what Obsidian itself, Templater and Dataview run is covered.** Not covered
+  are other plugins that read inline code, for example Meta Bind, Buttons or Dice
+  Roller.
 - **Notes captured with 0.13.3 or earlier are not changed.** Capture the source
   again with `--force` to replace one.
 - **The last step is not a cleaner for raw Markdown.** It expects text that a
